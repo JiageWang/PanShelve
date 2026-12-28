@@ -163,3 +163,26 @@ func TestSyncLocalRequiresRoot(t *testing.T) {
 		t.Fatal("未配置本地目录时应返回明确错误")
 	}
 }
+
+func TestSyncTriggerEligibility(t *testing.T) {
+	setupDB(t)
+	s := db.DefaultSettings()
+	s.Strm.LocalMovieRoot = ""
+	s.Strm.LocalTVRoot = ""
+	if SyncNeeded(s) {
+		t.Fatal("未配置目录时不应触发同步")
+	}
+	s.Strm.LocalMovieRoot = "/media/movies"
+	if !SyncNeeded(s) {
+		t.Fatal("仅配置电影目录时也应触发同步")
+	}
+	s.Strm.Enabled = false
+	if SyncNeeded(s) {
+		t.Fatal("strm 服务关闭时不应触发同步")
+	}
+	s.Strm.Enabled = true
+	s.Scheduler.Enabled = false
+	if SyncNeeded(s) {
+		t.Fatal("定时任务关闭时不应触发同步")
+	}
+}

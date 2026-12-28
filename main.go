@@ -23,6 +23,7 @@ import (
 	"panshelve/internal/drives"
 	"panshelve/internal/pipeline"
 	"panshelve/internal/sources"
+	"panshelve/internal/strm"
 )
 
 //go:embed all:web/dist
@@ -31,6 +32,10 @@ var webDist embed.FS
 func main() {
 	config.Load()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	if err := config.Validate(); err != nil {
+		slog.Error("安全配置校验失败", "error", err)
+		os.Exit(1)
+	}
 	core.InitCrypto()
 
 	if err := db.Init(); err != nil {
@@ -90,7 +95,8 @@ func startScheduler() {
 	specs := map[string]string{}
 
 	reload := func() {
-		s := db.GetSettings().Scheduler
+		settings := db.GetSettings()
+		s := settings.Scheduler
 		pipeline.Q.SetConcurrency(s.MaxConcurrentDownload)
 		mu.Lock()
 		defer mu.Unlock()
@@ -103,6 +109,10 @@ func startScheduler() {
 			desired["keepAlive"] = "*/15 * * * *"
 			// 阿里云盘 access_token 有效期更短，额外每 5 分钟单独续签一次
 			desired["keepAliveAliyun"] = "*/5 * * * *"
+			// 本地 strm 目录定时同步（需配置至少一个本地导出目录）
+			if strm.SyncNeeded(settings) {
+				desired["strmSync"] = settings.Strm.SyncCron
+			}
 		}
 		jobs := map[string]func(){
 			"scan":            func() { _, _, _ = sources.ScanAllChannels() },
@@ -110,6 +120,7 @@ func startScheduler() {
 			"refresh":         drives.CheckAllAccounts,
 			"keepAlive":       drives.KeepAliveAccounts,
 			"keepAliveAliyun": drives.KeepAliveAliyunAccounts,
+			"strmSync":        func() { _, _ = strm.SyncLocal(strm.BaseURL(nil)) },
 		}
 		// 先注册新任务再移除旧任务，保证未变更的定时任务在设置重载时无调度空窗
 		for name, spec := range desired {
@@ -137,9 +148,31 @@ func startScheduler() {
 	}
 	reload()
 	c.Start()
+
+	var syncTimerMu sync.Mutex
+	var syncTimer *time.Timer
+	scheduleStrmSync := func() {
+		syncTimerMu.Lock()
+		defer syncTimerMu.Unlock()
+		if syncTimer != nil {
+			syncTimer.Stop()
+		}
+		syncTimer = time.AfterFunc(2*time.Second, func() {
+			if !strm.SyncNeeded(db.GetSettings()) {
+				return
+			}
+			_, _ = strm.SyncLocal(strm.BaseURL(nil))
+		})
+	}
 	core.Bus.Subscribe("settings", func(any) {
 		reload()
 		go drives.RefreshHubFoldersForAllAccounts()
+		scheduleStrmSync()
+	})
+	core.Bus.Subscribe("medialib", func(e any) {
+		if m, ok := e.(map[string]any); ok && m["action"] == "scan_complete" {
+			scheduleStrmSync()
+		}
 	})
 	// 启动即续签阿里云盘；随后 shortly 再对全部网盘保活一次，避免等满周期才发现 token 过期
 	go func() {
@@ -147,6 +180,9 @@ func startScheduler() {
 		time.Sleep(20 * time.Second)
 		drives.KeepAliveAccounts()
 	}()
+	if strm.SyncNeeded(db.GetSettings()) {
+		go func() { _, _ = strm.SyncLocal(strm.BaseURL(nil)) }()
+	}
 	core.LogInfo("Scheduler", "定时任务已启动")
 }
 
