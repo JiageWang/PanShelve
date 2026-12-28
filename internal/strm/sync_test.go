@@ -1,12 +1,27 @@
 package strm
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"panshelve/internal/config"
 	"panshelve/internal/db"
+	"panshelve/internal/drives"
 )
+
+func setStrmRoots(t *testing.T, movieRoot, tvRoot string) {
+	t.Helper()
+	s := db.GetSettings()
+	s.Strm.Enabled = true
+	s.Strm.LocalMovieRoot = movieRoot
+	s.Strm.LocalTVRoot = tvRoot
+	if err := db.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestStrmLocalConfigNormalization(t *testing.T) {
 	setupDB(t)
@@ -44,5 +59,107 @@ func TestStrmLocalConfigNormalization(t *testing.T) {
 	config.C.PublicBaseURL = ""
 	if u := BaseURL(nil); u != "http://127.0.0.1:"+strconv.Itoa(config.C.Port) {
 		t.Fatalf("BaseURL(nil) 应回退本机地址，got %s", u)
+	}
+}
+
+func TestSyncLocalWritesUpdatesAndCleansStale(t *testing.T) {
+	setupDB(t)
+	base := t.TempDir()
+	movieRoot := filepath.Join(base, "movies")
+	tvRoot := filepath.Join(base, "tv")
+	setStrmRoots(t, movieRoot, tvRoot)
+
+	adapter := &planFakeAdapter{
+		filesByDir: map[string][]drives.DriveFile{
+			"dir-m":   {{ID: "f1", Name: "沙丘.2024.2160p.mkv", Size: 100}},
+			"dir-s01": {{ID: "e1", Name: "怪奇物语.2160p.S01E01.mkv", Size: 100}},
+		},
+		errDirs: map[string]bool{},
+	}
+	accID := insertPlanAccount(t, adapter, "ok")
+	seasons := `[{"season":1,"folderName":"Season 01","folderId":"dir-s01","episodes":[]}]`
+	insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-m", "沙丘", 2024, "[]")
+	insertPlanItem(t, accID, "tv", "PanShelve/tv/怪奇物语 (2016)", "dir-tv", "怪奇物语", 2016, seasons)
+
+	res, err := SyncLocal("http://127.0.0.1:8099")
+	if err != nil || res.Added != 2 || len(res.Errors) != 0 {
+		t.Fatalf("首次同步失败: %+v err=%v", res, err)
+	}
+	movieFile := filepath.Join(movieRoot, "沙丘 (2024)", "沙丘.2024.2160p.strm")
+	tvFile := filepath.Join(tvRoot, "怪奇物语 (2016)", "Season 01", "怪奇物语.2160p.S01E01.strm")
+	data, err := os.ReadFile(movieFile)
+	if err != nil || !strings.Contains(string(data), "/api/strm/play?") {
+		t.Fatalf("电影 strm 内容错误: %q err=%v", string(data), err)
+	}
+	if _, err := os.Stat(tvFile); err != nil {
+		t.Fatalf("剧集 strm 未写入: %v", err)
+	}
+
+	// 修改网盘文件名后同步：旧规范名清除、新文件生成，用户自有 strm 保留
+	adapter.filesByDir["dir-m"] = []drives.DriveFile{{ID: "f1", Name: "沙丘.2024.1080p.mkv", Size: 100}}
+	userOwn := filepath.Join(movieRoot, "沙丘 (2024)", "我的备注.strm")
+	if err := os.WriteFile(userOwn, []byte("manual content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = SyncLocal("http://127.0.0.1:8099")
+	if err != nil || res.Removed < 1 || res.Added < 1 {
+		t.Fatalf("更新同步结果异常: %+v err=%v", res, err)
+	}
+	if _, err := os.Stat(movieFile); !os.IsNotExist(err) {
+		t.Fatal("失效的 PanShelve strm 未清理")
+	}
+	if _, err := os.Stat(filepath.Join(movieRoot, "沙丘 (2024)", "沙丘.2024.1080p.strm")); err != nil {
+		t.Fatalf("新命名 strm 未写入: %v", err)
+	}
+	if _, err := os.Stat(userOwn); err != nil {
+		t.Fatal("用户自有 strm 不应被删除")
+	}
+	if _, err := SafeJoinLocal(movieRoot, "../../etc/passwd"); err == nil {
+		t.Fatal("路径穿越必须被拒绝")
+	}
+}
+
+func TestSyncLocalSkipsCleanupOnListError(t *testing.T) {
+	setupDB(t)
+	movieRoot := filepath.Join(t.TempDir(), "movies")
+	setStrmRoots(t, movieRoot, "")
+
+	adapter := &planFakeAdapter{
+		filesByDir: map[string][]drives.DriveFile{
+			"dir-ok":  {{ID: "f-ok", Name: "沙丘.2024.2160p.mkv", Size: 100}},
+			"dir-err": {{ID: "f-err", Name: "失效.2024.2160p.mkv", Size: 100}},
+		},
+		errDirs: map[string]bool{"dir-err": true},
+	}
+	accID := insertPlanAccount(t, adapter, "ok")
+	insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-ok", "沙丘", 2024, "[]")
+	insertPlanItem(t, accID, "movie", "PanShelve/movies/失效 (2024)", "dir-err", "失效", 2024, "[]")
+
+	staleDir := filepath.Join(movieRoot, "失效 (2024)")
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(staleDir, "失效.2024.2160p.strm")
+	if err := os.WriteFile(stale, []byte("http://127.0.0.1:8099/api/strm/play?a=1&f=old&s=abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := SyncLocal("http://127.0.0.1:8099")
+	if err != nil || len(res.Errors) == 0 {
+		t.Fatalf("列举失败应记录错误: %+v err=%v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(movieRoot, "沙丘 (2024)", "沙丘.2024.2160p.strm")); err != nil {
+		t.Fatalf("正常作品未写入: %v", err)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatal("列举失败时不能清理已有 strm，避免误删")
+	}
+}
+
+func TestSyncLocalRequiresRoot(t *testing.T) {
+	setupDB(t)
+	setStrmRoots(t, "", "")
+	if _, err := SyncLocal("http://127.0.0.1:8099"); err == nil {
+		t.Fatal("未配置本地目录时应返回明确错误")
 	}
 }
