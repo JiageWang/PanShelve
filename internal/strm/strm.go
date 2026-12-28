@@ -86,15 +86,17 @@ func BaseURL(r *http.Request) string {
 	}
 	scheme := "http"
 	trusted := config.C.TrustProxyHeaders
-	if r.TLS != nil || (trusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
-		scheme = "https"
-	}
 	host := ""
-	if trusted {
-		host = strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
-	}
-	if host == "" {
-		host = strings.TrimSpace(r.Host)
+	if r != nil {
+		if r.TLS != nil || (trusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+			scheme = "https"
+		}
+		if trusted {
+			host = strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+		}
+		if host == "" {
+			host = strings.TrimSpace(r.Host)
+		}
 	}
 	if !validHostRe.MatchString(host) {
 		host = "127.0.0.1:" + strconv.Itoa(config.C.Port)

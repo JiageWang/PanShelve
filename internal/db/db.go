@@ -54,9 +54,24 @@ type NamingConfig struct {
 // StrmConfig 控制常驻 strm 播放服务：开启后对外提供一个长期可访问的服务地址，
 // Emby / Jellyfin 直接读取播放列表或 .strm 链接，无需每次单独导出。
 type StrmConfig struct {
-	Enabled       bool   `json:"enabled"`       // 关闭后所有 /api/strm/* 播放与清单立即停止服务
-	BaseURL       string `json:"baseUrl"`       // 可选：对外服务根地址，留空则自动按请求 Host / PUBLIC_BASE_URL 推导
-	PlaylistToken string `json:"playlistToken"` // 可选：播放列表访问令牌，重置后旧订阅地址立即失效
+	Enabled        bool   `json:"enabled"`        // 关闭后所有 /api/strm/* 播放与清单立即停止服务
+	BaseURL        string `json:"baseUrl"`        // 可选：写入 .strm 文件的播放服务根地址，留空自动按请求 Host / PUBLIC_BASE_URL 推导
+	PlaylistToken  string `json:"playlistToken"`  // 可选：旧 M3U 播放列表访问令牌，保留兼容
+	LocalMovieRoot string `json:"localMovieRoot"` // 本地电影 strm 导出目录，留空不导出电影
+	LocalTVRoot    string `json:"localTVRoot"`    // 本地剧集 strm 导出目录，留空不导出剧集
+	SyncCron       string `json:"syncCron"`       // 本地 strm 目录定时同步周期，默认 30 */2 * * *
+}
+
+const DefaultStrmSyncCron = "30 */2 * * *"
+
+// Normalize 清洗本地 strm 目录并补齐默认同步周期。
+func (c StrmConfig) Normalize() StrmConfig {
+	c.LocalMovieRoot = CleanLocalPathRoot(c.LocalMovieRoot)
+	c.LocalTVRoot = CleanLocalPathRoot(c.LocalTVRoot)
+	if strings.TrimSpace(c.SyncCron) == "" {
+		c.SyncCron = DefaultStrmSyncCron
+	}
+	return c
 }
 
 // PathsConfig 定义网盘内电影/剧集的媒体根目录与本地映射根目录。
@@ -276,7 +291,7 @@ func DefaultSettings() Settings {
 		},
 		Naming: DefaultNaming(),
 		Paths:  DefaultPaths(),
-		Strm:   StrmConfig{Enabled: true, BaseURL: ""},
+		Strm:   StrmConfig{Enabled: true, BaseURL: "", SyncCron: DefaultStrmSyncCron},
 	}
 }
 
@@ -287,6 +302,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'admin',
   token_version INTEGER NOT NULL DEFAULT 0,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -461,6 +477,10 @@ func Init() error {
 		!strings.Contains(err.Error(), "duplicate column") {
 		return fmt.Errorf("migrate users.token_version: %w", err)
 	}
+	if _, err = DB.Exec(`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("migrate users.must_change_password: %w", err)
+	}
 	// 同链接只保留评分最高、体积最大的一条，再建立条件唯一索引以彻底杜绝重复入库
 	if _, err = DB.Exec(`DELETE FROM resources WHERE link_key <> '' AND id NOT IN (
 		SELECT id FROM (
@@ -471,6 +491,13 @@ func Init() error {
 	}
 	if _, err = DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_resources_link_key_unique ON resources(link_key) WHERE link_key <> ''`); err != nil {
 		return fmt.Errorf("migrate idx_resources_link_key_unique: %w", err)
+	}
+	// 每种网盘仅允许一个账号：合并历史同类型重复账号后再建立唯一索引
+	if err = dedupeDriveAccounts(); err != nil {
+		return fmt.Errorf("migrate drive_accounts unique type: %w", err)
+	}
+	if _, err = DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_drive_accounts_type ON drive_accounts(type)`); err != nil {
+		return fmt.Errorf("migrate idx_drive_accounts_type: %w", err)
 	}
 	// FTS5 虚表仅在首次创建时全量重建，之后由触发器增量维护
 	var ftsExists int
@@ -493,6 +520,62 @@ func Init() error {
 	return nil
 }
 
+// dedupeDriveAccounts 合并旧库中同一网盘类型的多个账号，避免建立 type 唯一索引时失败。
+// 优先保留 status='ok' 且 id 最小的账号，并把历史任务与媒体库引用迁移到保留账号。
+func dedupeDriveAccounts() error {
+	rows, err := DB.Query(`SELECT id, type, status FROM drive_accounts ORDER BY id ASC`)
+	if err != nil {
+		return err
+	}
+	type acc struct {
+		id     int64
+		typ    string
+		status string
+	}
+	all := []acc{}
+	for rows.Next() {
+		var a acc
+		if err := rows.Scan(&a.id, &a.typ, &a.status); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, a)
+	}
+	rows.Close()
+	keep := map[string]int64{}
+	for _, a := range all {
+		cur, exists := keep[a.typ]
+		if !exists {
+			keep[a.typ] = a.id
+			continue
+		}
+		// 已保留有效账号时不再替换；否则优先保留有效账号
+		var curStatus string
+		_ = DB.QueryRow(`SELECT status FROM drive_accounts WHERE id = ?`, cur).Scan(&curStatus)
+		if curStatus == "ok" || a.status != "ok" {
+			continue
+		}
+		keep[a.typ] = a.id
+	}
+	for _, a := range all {
+		keeper := keep[a.typ]
+		if keeper == a.id {
+			continue
+		}
+		if _, err := DB.Exec(`UPDATE media_library SET account_id = ? WHERE account_id = ?`, keeper, a.id); err != nil {
+			return err
+		}
+		if _, err := DB.Exec(`UPDATE jobs SET drive_account_id = ? WHERE drive_account_id = ?`, keeper, a.id); err != nil {
+			return err
+		}
+		if _, err := DB.Exec(`DELETE FROM drive_accounts WHERE id = ?`, a.id); err != nil {
+			return err
+		}
+		slog.Info("merged duplicate drive account", "type", a.typ, "removed", a.id, "kept", keeper)
+	}
+	return nil
+}
+
 func GetSettings() Settings {
 	settingsMu.RLock()
 	if cachedSettings != nil {
@@ -512,6 +595,7 @@ func GetSettings() Settings {
 	}
 	s.Naming = s.Naming.Normalize()
 	s.Paths = s.Paths.Normalize()
+	s.Strm = s.Strm.Normalize()
 	_ = migrateLegacyNaming(&s.Naming)
 	settingsMu.Lock()
 	cachedSettings = &s
@@ -593,6 +677,7 @@ func UpgradeLegacyPaths() {
 func SaveSettings(s Settings) error {
 	s.Naming = s.Naming.Normalize()
 	s.Paths = s.Paths.Normalize()
+	s.Strm = s.Strm.Normalize()
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
