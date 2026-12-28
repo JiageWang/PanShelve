@@ -88,6 +88,19 @@ func main() {
 	slog.Info("服务已停止")
 }
 
+var warnStrmLocalBaseOnce sync.Once
+
+// runStrmLocalSync 由定时任务与事件触发调用；未配置对外地址时提示写入的 .strm 仅本机可达。
+func runStrmLocalSync() {
+	st := db.GetSettings().Strm
+	if st.BaseURL == "" && config.C.PublicBaseURL == "" {
+		warnStrmLocalBaseOnce.Do(func() {
+			core.LogWarn("Strm", "未配置自定义访问地址，定时同步写入的 .strm 将使用 127.0.0.1 地址；若播放器不在本机，请在「设置 → strm 本地目录 → 自定义访问地址」填写可访问地址")
+		})
+	}
+	_, _ = strm.SyncLocal(strm.BaseURL(nil))
+}
+
 func startScheduler() {
 	c := cron.New()
 	var mu sync.Mutex
@@ -120,7 +133,7 @@ func startScheduler() {
 			"refresh":         drives.CheckAllAccounts,
 			"keepAlive":       drives.KeepAliveAccounts,
 			"keepAliveAliyun": drives.KeepAliveAliyunAccounts,
-			"strmSync":        func() { _, _ = strm.SyncLocal(strm.BaseURL(nil)) },
+			"strmSync":        runStrmLocalSync,
 		}
 		// 先注册新任务再移除旧任务，保证未变更的定时任务在设置重载时无调度空窗
 		for name, spec := range desired {
@@ -161,7 +174,7 @@ func startScheduler() {
 			if !strm.SyncNeeded(db.GetSettings()) {
 				return
 			}
-			_, _ = strm.SyncLocal(strm.BaseURL(nil))
+			runStrmLocalSync()
 		})
 	}
 	core.Bus.Subscribe("settings", func(any) {
@@ -181,7 +194,7 @@ func startScheduler() {
 		drives.KeepAliveAccounts()
 	}()
 	if strm.SyncNeeded(db.GetSettings()) {
-		go func() { _, _ = strm.SyncLocal(strm.BaseURL(nil)) }()
+		go runStrmLocalSync()
 	}
 	core.LogInfo("Scheduler", "定时任务已启动")
 }

@@ -102,13 +102,37 @@ func CollectEntries(items []medialib.MediaItem, baseURL string) ([]Entry, []stri
 		out = append(out, entries...)
 		errs = append(errs, e...)
 	}
+	// 全局碰撞消解：不同账号/作品渲染出相同规范路径时追加确定性后缀，避免本地导出互相覆盖
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Category != out[j].Category {
+			return out[i].Category < out[j].Category
+		}
+		if out[i].StrmPath != out[j].StrmPath {
+			return out[i].StrmPath < out[j].StrmPath
+		}
+		if out[i].AccountID != out[j].AccountID {
+			return out[i].AccountID < out[j].AccountID
+		}
+		return out[i].FileID < out[j].FileID
+	})
+	used := map[string]int{}
+	for i := range out {
+		key := out[i].Category + "/" + out[i].StrmPath
+		used[key]++
+		if used[key] == 1 {
+			continue
+		}
+		ext := path.Ext(out[i].StrmName)
+		out[i].StrmName = strings.TrimSuffix(out[i].StrmName, ext) + fmt.Sprintf("_%d%s", used[key], ext)
+		out[i].StrmPath = path.Join(path.Dir(out[i].StrmPath), out[i].StrmName)
+	}
 	return out, errs
 }
 
 // BuildAllEntries 枚举媒体库中全部已刮削且来自有效网盘扫描的 .strm 条目。
 // errs 非空表示至少有一个目录列举或命名失败，调用方应据此跳过失效清理。
 func BuildAllEntries(baseURL string) ([]Entry, []string, error) {
-	items, err := medialib.ListWith("all", "", true)
+	items, err := medialib.ListAll("all", "", true)
 	if err != nil {
 		return nil, nil, err
 	}

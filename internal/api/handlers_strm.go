@@ -19,7 +19,7 @@ func strmAccess(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "缺少播放列表访问令牌，请在「设置 → strm 常驻服务」复制完整地址"})
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "缺少播放列表访问令牌，请在「设置 → strm 本地目录」复制完整地址"})
 	}
 }
 
@@ -27,7 +27,7 @@ func strmAccess(next http.HandlerFunc) http.HandlerFunc {
 func strmEnabled(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !strm.Enabled() {
-			writeJSON(w, 403, map[string]any{"error": "strm 服务已在「设置 → strm 常驻服务」中关闭"})
+			writeJSON(w, 403, map[string]any{"error": "strm 服务已在「设置 → strm 本地目录」中关闭"})
 			return
 		}
 		next(w, r)

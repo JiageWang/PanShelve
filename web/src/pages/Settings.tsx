@@ -115,10 +115,23 @@ export default function SettingsPage({ onToast }: {
     notice('配置已导出，文件含密钥信息，请妥善保管');
   };
 
+  // 立即同步前先把未落盘的配置刷入服务端，避免防抖期间点击导致按旧配置导出
+  const flushSave = async () => {
+    if (!s) return;
+    const serialized = JSON.stringify(s);
+    if (serialized === lastSaved.current) return;
+    const v = ++version.current;
+    const saved = await put('/api/settings', s);
+    if (v !== version.current) return;
+    lastSaved.current = JSON.stringify(saved);
+    setSaveState('saved');
+    setS((prev: any) => JSON.stringify(prev) === serialized ? saved : prev);
+  };
+
   const syncNow = async () => {
     setSyncing(true);
     try {
-      if (saveState === 'saving') await new Promise(r => window.setTimeout(r, 750));
+      await flushSave();
       const r = await post('/api/strm/sync');
       await loadSyncStatus();
       const errors = r?.errors?.length || 0;

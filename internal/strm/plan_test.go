@@ -11,6 +11,7 @@ import (
 	"panshelve/internal/core"
 	"panshelve/internal/db"
 	"panshelve/internal/drives"
+	"panshelve/internal/medialib"
 )
 
 type planFakeAdapter struct {
@@ -160,5 +161,44 @@ func TestExportZipKeepsCategoryPrefix(t *testing.T) {
 	}
 	if zr.File[0].Name != "movies/沙丘 (2024)/沙丘.2024.2160p.strm" {
 		t.Fatalf("ZIP 应保留分类目录前缀，got %s", zr.File[0].Name)
+	}
+}
+
+func TestBuildAllEntriesBeyond500Items(t *testing.T) {
+	setupDB(t)
+	adapter := &planFakeAdapter{filesByDir: map[string][]drives.DriveFile{}, errDirs: map[string]bool{}}
+	accID := insertPlanAccount(t, adapter, "ok")
+	for i := 0; i < 505; i++ {
+		id := fmt.Sprintf("dir-%d", i)
+		adapter.filesByDir[id] = []drives.DriveFile{{ID: "f-" + id, Name: "沙丘.2024.2160p.mkv", Size: 100}}
+		insertPlanItem(t, accID, "movie", fmt.Sprintf("PanShelve/movies/沙丘%d (2024)", i), id, fmt.Sprintf("沙丘%d", i), 2024, "[]")
+	}
+	entries, errs, err := BuildAllEntries("http://127.0.0.1:8099")
+	if err != nil || len(errs) != 0 || len(entries) != 505 {
+		t.Fatalf("超过 500 部作品不应截断: entries=%d errs=%v err=%v", len(entries), errs, err)
+	}
+}
+
+func TestCollectEntriesGlobalCollision(t *testing.T) {
+	setupDB(t)
+	adapter := &planFakeAdapter{filesByDir: map[string][]drives.DriveFile{
+		"dir-a": {{ID: "fa", Name: "沙丘.2024.2160p.mkv", Size: 100}},
+		"dir-b": {{ID: "fb", Name: "沙丘.2024.2160p.mkv", Size: 100}},
+	}, errDirs: map[string]bool{}}
+	accID := insertPlanAccount(t, adapter, "ok")
+	k1 := insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-a", "沙丘", 2024, "[]")
+	k2 := insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-b", "沙丘", 2024, "[]")
+
+	items := []medialib.MediaItem{}
+	for _, k := range []string{k1, k2} {
+		it, err := medialib.Get(k)
+		if err != nil || it == nil {
+			t.Fatal(err)
+		}
+		items = append(items, *it)
+	}
+	entries, errs := CollectEntries(items, "http://127.0.0.1:8099")
+	if len(errs) != 0 || len(entries) != 2 || entries[0].StrmPath == entries[1].StrmPath {
+		t.Fatalf("跨作品同名应全局避让: entries=%+v errs=%v", entries, errs)
 	}
 }

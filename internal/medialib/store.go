@@ -52,7 +52,16 @@ func ListWith(category, keyword string, scrapedOnly bool) ([]MediaItem, error) {
 	return listWith(category, keyword, scrapedOnly)
 }
 
+// ListAll 返回满足条件的全部媒体库条目（不截断），供 strm 全库同步等需要完整数据集的场景使用。
+func ListAll(category, keyword string, scrapedOnly bool) ([]MediaItem, error) {
+	return queryItems(category, keyword, scrapedOnly, false)
+}
+
 func listWith(category, keyword string, scrapedOnly bool) ([]MediaItem, error) {
+	return queryItems(category, keyword, scrapedOnly, true)
+}
+
+func queryItems(category, keyword string, scrapedOnly, limited bool) ([]MediaItem, error) {
 	var where []string
 	var args []any
 	if scrapedOnly {
@@ -72,7 +81,10 @@ func listWith(category, keyword string, scrapedOnly bool) ([]MediaItem, error) {
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	q += " ORDER BY year DESC, rating DESC, title ASC LIMIT 500"
+	q += " ORDER BY year DESC, rating DESC, title ASC, cache_key ASC"
+	if limited {
+		q += " LIMIT 500"
+	}
 	rows, err := db.DB.Query(q, args...)
 	if err != nil {
 		return nil, err
