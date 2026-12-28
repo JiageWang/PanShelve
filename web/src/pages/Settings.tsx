@@ -1,7 +1,6 @@
 import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import {
-  AlertCircle, Check, Copy, Download, Globe, KeyRound, Link2, Lock,
-  RefreshCw, RotateCcw, Server, ShieldAlert,
+  AlertCircle, Check, Download, Globe, Lock, RefreshCw, RotateCcw, Server,
 } from 'lucide-react';
 import { get, post, put, setToken } from '../lib/api';
 
@@ -19,8 +18,8 @@ const NAMING_TYPES = [
 ] as const;
 const DEFAULT_PATHS = { movieRoot: '/PanShelve/movies', tvRoot: '/PanShelve/tv', localMovieRoot: '', localTVRoot: '' };
 const LOCAL_MAPPINGS = [
-  { key: 'movie', label: '电影', cloudKey: 'movieRoot', localKey: 'localMovieRoot', defaultCloud: '/PanShelve/movies', placeholder: '例如 /Volumes/Media/Movies 或 D:/Media/Movies', example: '沙丘 (2024)/沙丘.2024.2160p.strm' },
-  { key: 'tv', label: '剧集', cloudKey: 'tvRoot', localKey: 'localTVRoot', defaultCloud: '/PanShelve/tv', placeholder: '例如 /Volumes/Media/TV 或 D:/Media/TV', example: '怪奇物语 (2016)/Season 01/怪奇物语.2160p.S01E01.strm' },
+  { key: 'movie', label: '电影', cloudKey: 'movieRoot', localKey: 'localMovieRoot', defaultCloud: '/PanShelve/movies', placeholder: '例如 /Volumes/Media/Movies 或 D:/Media/Movies' },
+  { key: 'tv', label: '剧集', cloudKey: 'tvRoot', localKey: 'localTVRoot', defaultCloud: '/PanShelve/tv', placeholder: '例如 /Volumes/Media/TV 或 D:/Media/TV' },
 ] as const;
 
 type SaveState = 'saved' | 'saving' | 'error';
@@ -37,22 +36,21 @@ export default function SettingsPage({ onToast }: {
   const [newPass, setNewPass] = useState('');
   const [testing, setTesting] = useState(false);
   const [proxyMsg, setProxyMsg] = useState('');
-  const [serviceInfo, setServiceInfo] = useState<any>(null);
-  const [copiedService, setCopiedService] = useState(false);
-  const [resettingToken, setResettingToken] = useState(false);
   const [showBaseUrl, setShowBaseUrl] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<any>(null);
+  const [syncing, setSyncing] = useState(false);
 
   // 自动保存防抖与版本控制：避免逐字提交，也避免慢响应覆盖新输入
   const initialized = useRef(false);
   const lastSaved = useRef('');
   const version = useRef(0);
 
-  const loadService = () => get('/api/strm/service').then(setServiceInfo).catch(() => setServiceInfo(null));
+  const loadSyncStatus = () => get('/api/strm/sync/status').then(setSyncStatus).catch(() => setSyncStatus(null));
 
   useEffect(() => {
     get('/api/settings').then(setS).catch((e: any) => setMsg({ text: e.message || '加载配置失败', ok: false }));
     get('/api/settings/naming/presets').then(setNamingData).catch(() => {});
-    loadService();
+    loadSyncStatus();
   }, []);
 
   // 配置变更后 650ms 自动提交，服务端即时生效；不依赖任何「保存」按钮
@@ -75,7 +73,7 @@ export default function SettingsPage({ onToast }: {
         setSaveState('saved');
         // 服务端会对命名与路径做归一化，仅在用户没有继续编辑时回填
         setS((prev: any) => JSON.stringify(prev) === serialized ? saved : prev);
-        loadService();
+        loadSyncStatus();
       } catch (e: any) {
         if (v !== version.current) return;
         setSaveState('error');
@@ -117,31 +115,16 @@ export default function SettingsPage({ onToast }: {
     notice('配置已导出，文件含密钥信息，请妥善保管');
   };
 
-  const copyServiceUrl = async () => {
-    const url = serviceInfo?.playlistUrl;
-    if (!url || s?.strm?.enabled === false) return;
+  const syncNow = async () => {
+    setSyncing(true);
     try {
-      await navigator.clipboard.writeText(url);
-      setCopiedService(true);
-      setTimeout(() => setCopiedService(false), 1800);
-    } catch { notice('复制失败，请手动选中地址复制', false); }
-  };
-
-  const resetPlaylistToken = async () => {
-    if (!window.confirm('重置后，已添加到 Emby / Jellyfin 的旧播放列表地址将立即失效，需要在播放器中更新为新地址。确定继续？')) return;
-    setResettingToken(true);
-    version.current += 1; // 作废尚未完成的自动保存，避免旧配置覆盖新令牌
-    try {
-      const bytes = new Uint8Array(24);
-      crypto.getRandomValues(bytes);
-      const token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-      const saved = await put('/api/settings', { ...s, strm: { ...s.strm, playlistToken: token } });
-      lastSaved.current = JSON.stringify(saved);
-      setS(saved);
-      await loadService();
-      notice('播放列表访问令牌已重置，旧订阅地址已失效，请复制新地址');
-    } catch (e: any) { notice(e.message || '重置失败', false); }
-    finally { setResettingToken(false); }
+      if (saveState === 'saving') await new Promise(r => window.setTimeout(r, 750));
+      const r = await post('/api/strm/sync');
+      await loadSyncStatus();
+      const errors = r?.errors?.length || 0;
+      notice(`同步完成：新增 ${r?.added ?? 0}、更新 ${r?.updated ?? 0}、清理 ${r?.removed ?? 0}${errors ? `，${errors} 个错误` : ''}`, errors === 0);
+    } catch (e: any) { notice(e.message || '同步失败', false); }
+    finally { setSyncing(false); }
   };
 
   // 临时试连表单中的代理地址，不依赖自动保存时机
@@ -189,12 +172,11 @@ export default function SettingsPage({ onToast }: {
   };
 
   const resetPaths = () => setS((prev: any) => ({ ...prev, paths: { ...DEFAULT_PATHS } }));
-  const mappingPreview = (local: string, example: string) => `${local.replace(/\/+$/, '')}/${example}`;
 
   const header = (
     <div className="flex flex-wrap items-end justify-between gap-3 pb-5">
       <div>
-        <h1 className="text-[25px] font-bold tracking-[-0.035em] text-[var(--ink)]">系统设置</h1>
+        <h1 className="text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">系统设置</h1>
         <p className="mt-1 text-[12px] text-[var(--text-muted)]">所有修改在 0.65 秒后自动保存并即时生效，无需手动提交</p>
       </div>
       <div className="flex items-center gap-2">
@@ -289,12 +271,12 @@ export default function SettingsPage({ onToast }: {
 
         <Section title="媒体根目录与本地映射" desc="网盘目录用于转存归位与媒体库扫描；本地目录用于媒体库详情「保存到本地」，按网盘原结构与文件名下载">
           <div className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid min-w-0 gap-4 md:grid-cols-2">
               {LOCAL_MAPPINGS.map(m => {
                 const cloud = s.paths?.[m.cloudKey] ?? m.defaultCloud;
                 const local = s.paths?.[m.localKey] ?? '';
                 return (
-                  <div key={m.key} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+                  <div key={m.key} className="min-w-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
                     <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
                       <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-[var(--brand-pale)] text-[11px] text-[var(--brand-soft)]">{m.label}</span>
                       目录映射
@@ -312,12 +294,6 @@ export default function SettingsPage({ onToast }: {
                         onChange={e => up(m.localKey, e.target.value)} />
                       <p className="mt-1 text-[11px] text-[var(--text-muted)]">留空则不启用本地保存；支持 POSIX / Windows 绝对路径</p>
                     </Field>
-                    {local.trim() && (
-                      <div className="mt-2 truncate rounded-[8px] border border-[var(--border)] bg-[var(--input)] px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]"
-                        title={mappingPreview(local, m.example)}>
-                        示例：<span className="font-mono tabular-nums text-[var(--brand-soft)]">{mappingPreview(local, m.example)}</span>
-                      </div>
-                    )}
                   </div>
                 );
               })}
@@ -331,62 +307,57 @@ export default function SettingsPage({ onToast }: {
           </div>
         </Section>
 
-        <Section title="strm 常驻服务" desc="提供一个长期稳定的对外服务地址，添加到 Emby / Jellyfin 后媒体库更新自动生效，无需重复导出 .strm 文件">
+        <Section title="strm 本地目录" desc="将媒体库有效资源按当前目录与命名规范导出为本地 .strm 文件树，供 Emby / Jellyfin 直接挂载；定时自动更新">
           <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="checkbox" checked={s.strm?.enabled !== false} onChange={e => upd('strm.enabled', e.target.checked)} />
-            启用 strm 常驻服务（关闭后下方地址立即停止访问）
+            启用 strm 播放服务（.strm 文件播放依赖此服务，关闭期间停止同步）
           </label>
 
-          <div className={`mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
-            <div className="mb-1 flex flex-wrap items-center gap-2">
-              <Link2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <span className="text-[13px] font-semibold text-[var(--ink)]">长期对外服务地址</span>
-              <span className="chip bg-[var(--brand-pale)] text-[var(--text-secondary)]">供 Emby / Jellyfin 使用</span>
-            </div>
-            <p className="mb-2.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
-              复制这一个地址，添加到「直播 TV → 播放列表 / M3U」即可；服务端实时换取网盘直链并支持拖动进度条。
-            </p>
-            <div className="flex items-center gap-2">
-              <input
-                className="input font-mono tabular-nums text-[12px] text-[var(--info-soft)]"
-                readOnly
-                aria-label="长期对外服务地址"
-                value={s.strm?.enabled === false ? '服务已关闭，请先在上方启用' : (serviceInfo?.playlistUrl || '正在获取服务地址…')}
-              />
-              <button
-                type="button"
-                className="btn-primary shrink-0"
-                disabled={!serviceInfo?.playlistUrl || s.strm?.enabled === false}
-                onClick={copyServiceUrl}
-              >
-                {copiedService ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedService ? '已复制' : '复制地址'}
-              </button>
-            </div>
+          <div className={`mt-3 grid gap-4 md:grid-cols-2 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
+            <Field label="本地电影 strm 目录">
+              <input className="input font-mono tabular-nums text-xs" placeholder="/media/movies 或 D:/Media/strm/movies"
+                value={s.strm?.localMovieRoot || ''} onChange={e => upd('strm.localMovieRoot', e.target.value)} />
+            </Field>
+            <Field label="本地剧集 strm 目录">
+              <input className="input font-mono tabular-nums text-xs" placeholder="/media/tv 或 D:/Media/strm/tv"
+                value={s.strm?.localTVRoot || ''} onChange={e => upd('strm.localTVRoot', e.target.value)} />
+            </Field>
           </div>
 
-          <div className="notice notice-warn mt-3">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>该地址含访问令牌，无需登录即可播放全部片库，请勿公开分享；重置令牌后旧地址立即失效。</span>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button type="button" className="btn-ghost h-8 py-0 text-xs" disabled={resettingToken || !serviceInfo?.playlistToken} onClick={resetPlaylistToken}>
-              <KeyRound className="h-3.5 w-3.5" /> {resettingToken ? '重置中...' : '重置访问令牌'}
+          <div className={`mt-3 flex flex-wrap items-end gap-3 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
+            <Field label="同步周期 Cron">
+              <input className="input font-mono tabular-nums text-xs" placeholder="30 */2 * * *"
+                value={s.strm?.syncCron || '30 */2 * * *'} onChange={e => upd('strm.syncCron', e.target.value)} />
+            </Field>
+            <button type="button" className="btn-primary h-9" disabled={syncing || s.strm?.enabled === false} onClick={syncNow}>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? '同步中...' : '立即同步'}
             </button>
+          </div>
+
+          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+            两类目录各自留空即不导出该类；需运行 PanShelve 的主机可写，Docker 需挂载对应卷。仅清理由 PanShelve 生成的过期 .strm，不触碰用户自有文件。
+            {syncStatus?.lastSyncAt && (
+              <span className="ml-1 text-[var(--text-secondary)]">
+                上次同步 {syncStatus.lastSyncAt}：新增 {syncStatus.lastResult?.added ?? 0} · 更新 {syncStatus.lastResult?.updated ?? 0} · 清理 {syncStatus.lastResult?.removed ?? 0}
+                {syncStatus.lastResult?.errors?.length ? ` · ${syncStatus.lastResult.errors.length} 个错误` : ''}
+              </span>
+            )}
+          </p>
+
+          <div className="mt-3">
             <button type="button" className="btn-ghost h-8 py-0 text-xs" aria-expanded={showBaseUrl} onClick={() => setShowBaseUrl(v => !v)}>
-              <Globe className="h-3.5 w-3.5" /> 自定义访问域名
+              <Globe className="h-3.5 w-3.5" /> 自定义访问地址
             </button>
           </div>
-
           {showBaseUrl && (
             <div className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
-              <Field label="自定义对外服务地址（可选）">
+              <Field label="自定义访问地址（可选）">
                 <input className="input" placeholder="留空自动按当前访问地址推导，如 http://192.168.1.10:8099"
                   value={s.strm?.baseUrl || ''} onChange={e => upd('strm.baseUrl', e.target.value)} />
               </Field>
               <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                Docker 或反向代理部署时，若上方地址显示为 127.0.0.1 / 容器内网地址，在此填写播放器实际可访问的地址；自动保存后上方地址随即更新。
+                该地址写入每个 .strm 文件，供 Emby / Jellyfin 换取网盘直链；Docker 或反向代理部署时若自动地址不可达，在此填写播放器实际可访问的地址。
               </p>
             </div>
           )}
@@ -429,7 +400,7 @@ function Section({ title, desc, children }: { title: string; desc?: string; chil
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   const id = useId();
-  return <div>
+  return <div className="min-w-0">
     <label className="label" htmlFor={id}>{label}</label>
     {Children.map(children, (child, idx) =>
       idx === 0 && isValidElement(child)

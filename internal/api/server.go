@@ -65,7 +65,7 @@ func NewHandler(staticFS fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/resources", guard(handleListResources))
 	mux.HandleFunc("GET /api/tmdb/search", guard(handleTmdbSearch))
 	mux.HandleFunc("GET /api/tmdb/candidates", guard(handleTmdbCandidates))
-	mux.HandleFunc("GET /api/tmdb/poster", handleTmdbPoster)
+	mux.HandleFunc("GET /api/tmdb/poster", guard(handleTmdbPoster))
 
 	mux.HandleFunc("GET /api/jobs", guard(handleListJobs))
 	mux.HandleFunc("POST /api/jobs", guard(handleCreateJob))
@@ -78,7 +78,7 @@ func NewHandler(staticFS fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/medialib", guard(handleListMediaLibrary))
 	mux.HandleFunc("POST /api/medialib/scan", guard(handleScanMediaLibrary))
 	mux.HandleFunc("DELETE /api/medialib/{key}", guard(handleDeleteMediaLibrary))
-	mux.HandleFunc("GET /api/medialib/poster", handleMediaPoster)
+	mux.HandleFunc("GET /api/medialib/poster", guard(handleMediaPoster))
 	mux.HandleFunc("GET /api/medialib/local-preview", guard(handleLocalPathPreview))
 	mux.HandleFunc("POST /api/medialib/save-local", guard(handleSaveLocal))
 
@@ -92,6 +92,8 @@ func NewHandler(staticFS fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/strm/file", guard(strmEnabled(handleStrmFile)))
 	mux.HandleFunc("GET /api/strm/export", guard(strmEnabled(handleStrmExport)))
 	mux.HandleFunc("POST /api/strm/publish", guard(strmEnabled(handleStrmPublish)))
+	mux.HandleFunc("POST /api/strm/sync", guard(handleStrmSync))
+	mux.HandleFunc("GET /api/strm/sync/status", guard(handleStrmSyncStatus))
 
 	mux.HandleFunc("GET /api/logs", guard(handleListLogs))
 
@@ -235,14 +237,35 @@ func queryInt(r *http.Request, key string, def int) int {
 	return def
 }
 
+// sensitiveDetailMarkers 为可能泄露上游接口、本地路径或凭据的错误文本特征。
+// 命中时客户端只收到通用提示，原始错误仍完整写入系统日志供排查。
+var sensitiveDetailMarkers = []string{
+	"http://", "https://", "dial tcp", "read tcp", "cookie", "token",
+	"secret", "illegal text", "inner error", "bad parameter",
+	"/data/", "c:\\", "json:", "parse error",
+}
+
 func errResponse(w http.ResponseWriter, err error) {
 	if err == nil {
 		return
 	}
+	raw := err.Error()
 	code := 400
-	if strings.Contains(err.Error(), "不存在") {
+	if strings.Contains(raw, "不存在") {
 		code = 404
 	}
-	core.LogWarn("API", err.Error())
-	writeJSON(w, code, map[string]any{"error": err.Error()})
+	msg := raw
+	if safe, ok := err.(interface{ UserMessage() string }); ok {
+		msg = safe.UserMessage()
+	} else {
+		lower := strings.ToLower(raw)
+		for _, marker := range sensitiveDetailMarkers {
+			if strings.Contains(lower, marker) {
+				msg = "操作失败，请查看系统日志获取详情"
+				break
+			}
+		}
+	}
+	core.LogWarn("API", raw)
+	writeJSON(w, code, map[string]any{"error": msg})
 }

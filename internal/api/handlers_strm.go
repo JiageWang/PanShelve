@@ -158,3 +158,18 @@ func handleStrmPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"written": written, "errors": errs})
 }
+
+// handleStrmSync 手动触发本地 strm 目录同步，按当前命名规范刷新电影/剧集 .strm 文件树。
+func handleStrmSync(w http.ResponseWriter, r *http.Request) {
+	res, err := strm.SyncLocal(strm.BaseURL(r))
+	if err != nil {
+		errResponse(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+// handleStrmSyncStatus 返回最近一次同步结果与当前本地目录配置。
+func handleStrmSyncStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, strm.SyncStatus())
+}
