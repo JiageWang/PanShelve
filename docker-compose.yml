@@ -1,0 +1,29 @@
+services:
+  panshelve:
+    build: .
+    image: panshelve:latest
+    container_name: panshelve
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    environment:
+      TZ: "Asia/Shanghai"
+      PUID: "1000"
+      PGID: "1000"
+      # 生产环境请改为随机长字符串，首次登录后立即修改默认密码
+      JWT_SECRET: "${JWT_SECRET:-please-change-this-secret-32chars}"
+      INIT_ADMIN_USER: "${INIT_ADMIN_USER:-admin}"
+      INIT_ADMIN_PASSWORD: "${INIT_ADMIN_PASSWORD:-admin123}"
+      # 国内 NAS 访问 Telegram / TMDB 时配置代理（留空则直连）
+      PROXY_URL: "${PROXY_URL:-}"
+      # 反代部署时指定对外根地址；仅当反代可信时才开启 X-Forwarded-* 信任
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-0}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
+      # 可选：宿主机浏览器调试地址，用于 CDP 读取已登录 Cookie（含 HttpOnly）
+      CDP_URL: "${CDP_URL:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # 仅持久化 SQLite 数据库、海报缓存与 JWT 密钥；媒体文件全部留在网盘中，无需挂载媒体目录
+      - ./data:/data

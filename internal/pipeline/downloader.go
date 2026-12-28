@@ -1,0 +1,107 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"panshelve/internal/core"
+)
+
+type DownloadOptions struct {
+	URL        string
+	Dest       string
+	Headers    map[string]string
+	OnProgress func(done, total int64)
+}
+
+func Download(ctx context.Context, opts DownloadOptions) error {
+	if err := os.MkdirAll(filepath.Dir(opts.Dest), 0o755); err != nil {
+		return err
+	}
+	var existing int64
+	if st, err := os.Stat(opts.Dest); err == nil {
+		existing = st.Size()
+		if existing > 0 {
+			core.LogInfo("Downloader", "发现未完成文件，尝试断点续传", map[string]any{"file": opts.Dest, "size": existing})
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.URL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", core.BrowserUA)
+	for k, v := range opts.Headers {
+		req.Header.Set(k, v)
+	}
+	if existing > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
+	}
+	client := core.StreamClient()
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode == http.StatusRequestedRangeNotSatisfiable && existing > 0 {
+		return nil // 已完整下载
+	}
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("下载失败 HTTP %d", res.StatusCode)
+	}
+	// 写文件前预检磁盘空间，避免超大的 4K 原盘把磁盘写满导致系统异常。
+	if free := freeDiskSpace(filepath.Dir(opts.Dest)); free > 0 && res.ContentLength > free {
+		return fmt.Errorf("磁盘空间不足：本文件需 %.2f GiB，下载目录仅剩 %.2f GiB；请清理下载缓存或在「系统设置」中改用空间充足的媒体库路径",
+			float64(res.ContentLength)/(1<<30), float64(free)/(1<<30))
+	}
+	appendMode := res.StatusCode == http.StatusPartialContent
+	flags := os.O_CREATE | os.O_WRONLY
+	if appendMode {
+		flags |= os.O_APPEND
+	} else {
+		flags |= os.O_TRUNC
+		existing = 0
+	}
+	f, err := os.OpenFile(opts.Dest, flags, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	total := existing + res.ContentLength
+	if res.ContentLength <= 0 {
+		total = existing
+	}
+	done := existing
+	lastReport := time.Time{}
+	buf := make([]byte, 256*1024)
+	for {
+		n, readErr := res.Body.Read(buf)
+		if n > 0 {
+			if _, err := f.Write(buf[:n]); err != nil {
+				return err
+			}
+			done += int64(n)
+			if opts.OnProgress != nil && time.Since(lastReport) > 400*time.Millisecond {
+				opts.OnProgress(done, total)
+				lastReport = time.Now()
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	if opts.OnProgress != nil {
+		opts.OnProgress(done, total)
+	}
+	return nil
+}

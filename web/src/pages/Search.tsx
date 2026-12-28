@@ -1,0 +1,827 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Check, ChevronDown, ChevronUp, CloudDownload, ExternalLink, Film, Filter, Info, Link2, RotateCcw, Search, Sparkles, Square, Tv, X } from 'lucide-react';
+import { DRIVE_META, formatBytes, get, post } from '../lib/api';
+import { Empty } from '../lib/ui';
+
+// 前端访问兜底超时（后端在线抓取整体超时为 60 秒，会先返回部分结果与超时提示；
+// 兜底需略大于后端超时，避免后端尚未返回部分结果就被前端提前中断）
+const SEARCH_TIMEOUT_MS = 75000;
+
+const RESOLUTIONS = ['2160p', '1080p', '720p', '480p', '4K'];
+
+function toggle(list: string[], value: string): string[] {
+  return list.includes(value) ? list.filter(v => v !== value) : [...list, value];
+}
+function normalizeTag(v: string): string {
+  if (v === '4k' || v === 'uhd' || v === 'ultrahd') return '2160p';
+  if (v === 'fhd' || v === 'fullhd') return '1080p';
+  if (v === 'hd') return '720p';
+  return v;
+}
+// 与后端一致的严格词元匹配：1080p 不会命中 2160p，仅在 HDR/Dolby 族允许词元前缀
+function matchAny(value: string | undefined, allowed: string[]): boolean {
+  if (!allowed.length) return true;
+  const tokens = new Set((value || '').toLowerCase().split(/[^\p{L}\p{N}.-]+/u)
+    .map(t => normalizeTag(t.replace(/^[.-]+|[.-]+$/g, ''))).filter(Boolean));
+  return allowed.some(raw => {
+    const a = normalizeTag(raw.trim().toLowerCase().replace(/^[.-]+|[.-]+$/g, ''));
+    if (!a) return false;
+    if (tokens.has(a)) return true;
+    return a.length >= 3 && (a.startsWith('hdr') || a.startsWith('dolby')) &&
+      Array.from(tokens).some(t => t.startsWith(a));
+  });
+}
+// 分享链接唯一键：网盘类型 + 分享码（与后端 LinkKey 对齐）
+function linkKey(r: any): string {
+  const drive = String(r?.driveType || '').trim().toLowerCase();
+  let code = String(r?.shareCode || '').trim();
+  if (!code) {
+    const u = String(r?.shareUrl || '').trim().replace(/\/+#?$/, '').replace(/^https?:\/\//, '').replace(/^www\./, '');
+    code = 'url:' + u;
+  }
+  return `${drive}:${code}`;
+}
+
+export default function SearchPage() {
+  const [keyword, setKeyword] = useState('');
+  const [online, setOnline] = useState(true);
+  const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [msgErr, setMsgErr] = useState(false);
+  const showMsg = (text: string, err = false) => { setMsg(text); setMsgErr(err); };
+  const [timedOut, setTimedOut] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteUrl, setPasteUrl] = useState('');
+  const [pasteErr, setPasteErr] = useState('');
+  const [pasteBusy, setPasteBusy] = useState(false);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [previewingId, setPreviewingId] = useState<number | null>(null);
+  const [submittedIds, setSubmittedIds] = useState<number[]>([]);
+  const [preview, setPreview] = useState<{ resource: any; data: any } | null>(null);
+  const [pvMediaType, setPvMediaType] = useState('movie');
+  const [pvSelectedId, setPvSelectedId] = useState('');
+  const [pvSeasons, setPvSeasons] = useState<number[]>([]);
+  const [pvLoading, setPvLoading] = useState(false);
+  const [expandedSeason, setExpandedSeason] = useState<number | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualYear, setManualYear] = useState('');
+  const [manualCandidates, setManualCandidates] = useState<any[]>([]);
+  const [manualSearching, setManualSearching] = useState(false);
+  const [manualError, setManualError] = useState('');
+  const [pvOverride, setPvOverride] = useState<{ manualTitle?: string; tmdbId?: number }>({});
+  const [allowNoMeta, setAllowNoMeta] = useState(false);
+  const submittingRef = useRef<Set<number>>(new Set());
+  const [showFilters, setShowFilters] = useState(false);
+  const [hasResults, setHasResults] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const [channelsDone, setChannelsDone] = useState(0);
+  const [channelsTotal, setChannelsTotal] = useState(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const stopReason = useRef<'user' | 'timeout' | null>(null);
+
+  const [drives, setDrives] = useState<string[]>([]);
+  const [resolutions, setResolutions] = useState<string[]>([]);
+  const [minScore, setMinScore] = useState(0);
+  const [minSizeMB, setMinSizeMB] = useState(0);
+  const [maxSizeGB, setMaxSizeGB] = useState(0);
+  const [hdrOnly, setHdrOnly] = useState(false);
+  const [language, setLanguage] = useState('');
+  const [sortBy, setSortBy] = useState('score');
+
+  const filterCount = drives.length + resolutions.length +
+    (minScore > 0 ? 1 : 0) + (minSizeMB > 0 ? 1 : 0) + (maxSizeGB > 0 ? 1 : 0) +
+    (hdrOnly ? 1 : 0) + (language ? 1 : 0);
+
+  const runSearch = async () => {
+    abortRef.current?.abort();
+    stopReason.current = null;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true); showMsg(''); setTimedOut(false); setStopped(false);
+    setItems([]); setHasResults(false); setChannelsDone(0); setChannelsTotal(0);
+    // 重新搜索后恢复所有资源的转存按钮为可点击状态
+    setSubmittedIds([]); submittingRef.current.clear(); setBusyId(null); setPreview(null);
+
+    let gotItems = 0;
+    const gotKeys = new Set<string>();
+    const applyChunk = (chunk: any) => {
+      if (chunk.type === 'start') {
+        setChannelsTotal(chunk.total || 0);
+      } else if (Array.isArray(chunk.items) && chunk.items.length) {
+        // 同一分享链接只保留评分最高的一条，跨本地与在线频道统一去重。
+        // 计数在 updater 外维护，避免 React StrictMode 重复执行 updater 导致计数翻倍。
+        const incoming = chunk.items.filter((x: any) => x && x.id);
+        if (incoming.length) {
+          for (const x of incoming) gotKeys.add(linkKey(x));
+          gotItems = gotKeys.size;
+          setItems(prev => {
+            const byLink = new Map<string, any>();
+            for (const x of prev) byLink.set(linkKey(x), x);
+            let changed = false;
+            for (const x of incoming) {
+              const k = linkKey(x);
+              const old = byLink.get(k);
+              if (!old) { changed = true; byLink.set(k, x); }
+              else if ((x.score || 0) > (old.score || 0)) { changed = true; byLink.set(k, x); }
+            }
+            return changed ? Array.from(byLink.values()) : prev;
+          });
+          setHasResults(true);
+        }
+      }
+      if (chunk.type === 'channel') {
+        setChannelsDone((chunk.channelsOk || 0) + (chunk.channelsBad || 0));
+      }
+      if (chunk.type === 'done') {
+        setTimedOut(!!chunk.timedOut);
+        setStopped(!!chunk.stopped);
+        if (chunk.message) showMsg(chunk.message, !!chunk.timedOut);
+        else if (chunk.stopped) showMsg(`已停止搜索，保留已获取的 ${gotItems} 条结果`);
+        else if (online && gotItems === 0) showMsg('未找到匹配资源，请检查频道与代理配置，或尝试放宽筛选条件');
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      stopReason.current = 'timeout';
+      controller.abort();
+    }, SEARCH_TIMEOUT_MS);
+    try {
+      const qs = new URLSearchParams();
+      if (keyword.trim()) qs.set('keyword', keyword.trim());
+      qs.set('online', online ? 'true' : 'false');
+      drives.forEach(d => qs.append('driveType', d));
+      resolutions.forEach(r => qs.append('resolution', r));
+      if (minScore > 0) qs.set('minScore', String(minScore));
+      if (minSizeMB > 0) qs.set('minSizeMB', String(minSizeMB));
+      if (maxSizeGB > 0) qs.set('maxSizeGB', String(maxSizeGB));
+      if (hdrOnly) qs.append('hdr', 'HDR');
+      if (language) qs.set('language', language);
+      if (sortBy !== 'score') qs.set('sort', sortBy);
+      const resp = await fetch('/api/search/stream?' + qs.toString(), {
+        signal: controller.signal,
+        credentials: 'same-origin',
+      });
+      if (!resp.ok || !resp.body) throw new Error(`搜索失败 (${resp.status})`);
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const flush = (frame: string) => {
+        const line = frame.split('\n').find(l => l.startsWith('data: '));
+        if (!line) return;
+        try { applyChunk(JSON.parse(line.slice(6))); } catch { /* ignore */ }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf('\n\n')) >= 0) {
+          flush(buffer.slice(0, idx));
+          buffer = buffer.slice(idx + 2);
+        }
+      }
+      if (buffer.trim()) flush(buffer);
+    } catch (e: any) {
+      if (stopReason.current === 'user') {
+        setStopped(true);
+        showMsg(`已停止搜索，保留已获取的 ${gotItems} 条结果`);
+      } else if (stopReason.current === 'timeout' || e?.name === 'AbortError') {
+        setTimedOut(true);
+        showMsg(`搜索超时（超过 ${Math.round(SEARCH_TIMEOUT_MS / 1000)} 秒），已保留已获取的结果，请检查网络或代理配置，或关闭「在线抓取频道」仅查本地索引。`, true);
+      } else {
+        showMsg(e.message, true);
+      }
+    } finally {
+      window.clearTimeout(timer);
+      if (abortRef.current === controller) abortRef.current = null;
+      setLoading(false);
+    }
+  };
+
+  const stopSearch = () => {
+    stopReason.current = 'user';
+    abortRef.current?.abort();
+  };
+
+  // 进入搜索页不自动发起搜索，仅卸载时中断可能正在进行的请求
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // 前端同步过滤，切换条件无需重新抓取在线频道
+  const visible = useMemo(() => {
+    return items.filter(r => {
+      if (drives.length && !drives.includes(r.driveType)) return false;
+      if (!matchAny(r.tags?.resolution, resolutions)) return false;
+      if (minScore > 0 && (r.score || 0) < minScore) return false;
+      const sizeMB = (r.sizeBytes || 0) / (1024 * 1024);
+      if (minSizeMB > 0 && sizeMB < minSizeMB) return false;
+      if (maxSizeGB > 0 && sizeMB > maxSizeGB * 1024) return false;
+      if (hdrOnly && !/hdr|dolby/i.test(`${r.tags?.hdr || ''} ${r.tags?.resolution || ''} ${r.rawTitle || ''}`)) return false;
+      if (language && !String(r.tags?.language || r.rawTitle || '').toLowerCase().includes(language.toLowerCase())) return false;
+      return true;
+    }).sort((a: any, b: any) => {
+      if (sortBy === 'size_desc') return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+      if (sortBy === 'size_asc') return (a.sizeBytes || 0) - (b.sizeBytes || 0);
+      if (sortBy === 'newest') return String(b.publishedAt || '').localeCompare(String(a.publishedAt || '')) || (b.score || 0) - (a.score || 0);
+      return (b.score || 0) - (a.score || 0) || (b.id || 0) - (a.id || 0);
+    });
+  }, [items, drives, resolutions, minScore, minSizeMB, maxSizeGB, hdrOnly, language, sortBy]);
+
+  const resetFilters = () => {
+    setDrives([]); setResolutions([]); setMinScore(0); setMinSizeMB(0); setMaxSizeGB(0);
+    setHdrOnly(false); setLanguage(''); setSortBy('score');
+  };
+
+  const resetManual = (prefill = '') => {
+    setManualOpen(false);
+    setManualTitle(prefill);
+    setManualYear('');
+    setManualCandidates([]);
+    setManualError('');
+    setPvOverride({});
+    setAllowNoMeta(false);
+  };
+
+  const closePreview = () => {
+    setPreview(null);
+    resetManual();
+  };
+
+  const loadPreview = async (r: any, mediaType: string, override: { manualTitle?: string; tmdbId?: number } = {}) => {
+    setPvLoading(true);
+    try {
+      const body: any = { resourceId: r.id, mediaType, allSeasons: true };
+      if (override.tmdbId) body.tmdbId = override.tmdbId;
+      if (override.manualTitle) body.manualTitle = override.manualTitle;
+      const pv = await post('/api/jobs/preview', body);
+      setPreview({ resource: r, data: pv });
+      setPvMediaType(pv.mediaType || mediaType);
+      setPvSelectedId(pv.recommendedId || pv.files?.[0]?.id || '');
+      setPvSeasons((pv.seasons || []).map((g: any) => g.season));
+      setExpandedSeason(null);
+      setPvOverride(override);
+      if (!pv.plan?.tmdbOK) {
+        setManualOpen(true);
+        setManualTitle(prev => prev.trim() ? prev : (r.title || ''));
+      }
+    } catch (e: any) {
+      showMsg('转存预览失败：' + e.message, true);
+      setPreview(null);
+    } finally { setPvLoading(false); }
+  };
+
+  const startTransfer = async (r: any) => {
+    if (submittingRef.current.has(r.id) || submittedIds.includes(r.id) || previewingId === r.id) return;
+    setPreviewingId(r.id);
+    resetManual(r.title || '');
+    await loadPreview(r, r.mediaType || 'movie');
+    setPreviewingId(null);
+  };
+
+  const searchManualCandidates = async () => {
+    const title = manualTitle.trim();
+    if (!title) { setManualError('请输入要查询的标题'); return; }
+    setManualSearching(true); setManualError(''); setManualCandidates([]);
+    try {
+      const qs = new URLSearchParams({ title, type: pvMediaType });
+      if (manualYear.trim()) qs.set('year', manualYear.trim());
+      const d = await get('/api/tmdb/candidates?' + qs.toString());
+      const list = d.items || [];
+      setManualCandidates(list);
+      if (!list.length) setManualError('未找到匹配结果，请更换标题或去掉年份重试');
+    } catch (e: any) { setManualError(e.message); }
+    finally { setManualSearching(false); }
+  };
+
+  const pickCandidate = async (c: any) => {
+    if (!preview) return;
+    const override = {
+      manualTitle: c.title || manualTitle.trim(),
+      tmdbId: c.id,
+    };
+    setManualOpen(false);
+    setManualError('');
+    await loadPreview(preview.resource, pvMediaType, override);
+  };
+
+  const submitTransfer = async (r: any, opts: {
+    mediaType?: string;
+    chosenFile?: any;
+    seasons?: number[];
+    allSeasons?: boolean;
+    manualTitle?: string;
+    tmdbId?: number;
+  } = {}) => {
+    // 同一资源只允许提交一次：重新搜索后 submittedIds 清空，按钮恢复可点击
+    if (submittingRef.current.has(r.id) || submittedIds.includes(r.id)) return;
+    submittingRef.current.add(r.id);
+    setBusyId(r.id);
+    try {
+      await post('/api/jobs', {
+        resourceId: r.id, query: r.title,
+        mediaType: opts.mediaType || pvMediaType,
+        chosenFile: opts.chosenFile,
+        allSeasons: opts.allSeasons,
+        seasons: opts.seasons,
+        manualTitle: opts.manualTitle,
+        tmdbId: opts.tmdbId,
+        confirmed: true,
+      });
+      setSubmittedIds(prev => prev.includes(r.id) ? prev : [...prev, r.id]);
+      const label = opts.allSeasons ? '（全部季）' : (opts.seasons?.length ? `（${opts.seasons.length} 个季）` : '');
+      showMsg(`已加入转存队列：${r.title}${label}`);
+      closePreview();
+    } catch (e: any) { showMsg(e.message, true); }
+    finally { submittingRef.current.delete(r.id); setBusyId(null); }
+  };
+
+  const confirmPasteShare = async () => {
+    const url = pasteUrl.trim();
+    if (!url) { setPasteErr('请输入网盘分享地址'); return; }
+    setPasteBusy(true); setPasteErr('');
+    try {
+      const r = await post('/api/search/parse-share', { url });
+      setPasteOpen(false); setPasteUrl('');
+      setItems(prev => {
+        const k = linkKey(r);
+        const rest = prev.filter(x => linkKey(x) !== k);
+        return [r, ...rest];
+      });
+      setHasResults(true);
+      showMsg(`已读取分享：${r.title || r.rawTitle}`);
+      await startTransfer(r);
+    } catch (e: any) {
+      setPasteErr(e.message || '读取分享地址失败');
+    } finally { setPasteBusy(false); }
+  };
+
+  const pvSeasonsList: any[] = preview?.data?.seasons || [];
+  const pvSelectedGroups = pvSeasonsList.filter(g => pvSeasons.includes(g.season));
+  const pvAllSeasons = pvSeasonsList.length > 0 && pvSelectedGroups.length === pvSeasonsList.length;
+  const pvTotalFiles = pvMediaType === 'tv'
+    ? pvSelectedGroups.reduce((n, g) => n + (g.slotCount || 0), 0)
+    : 1;
+  const pvTotalBytes = pvMediaType === 'tv'
+    ? pvSelectedGroups.reduce((n, g) => n + (g.totalSize || 0), 0)
+    : ((preview?.data?.files || []).find((f: any) => f.id === pvSelectedId)?.size || 0);
+  const pvTmdbOK = !!preview?.data?.plan?.tmdbOK;
+  const pvCanSubmit = !pvLoading && (pvMediaType === 'tv' ? pvSelectedGroups.length > 0 : !!pvSelectedId) &&
+    (pvTmdbOK || allowNoMeta);
+
+  const chip = (active: boolean, onClick: () => void, children: React.ReactNode) => (
+    <button key={String(children)} type="button" aria-pressed={active} onClick={onClick}
+      className={`chip border px-2.5 py-1 text-[11px] transition duration-150 ${active
+        ? 'border-[#A09DEE]/60 bg-[#A09DEE]/15 text-[#D6D3FB]'
+        : 'border-[#38325A] bg-[#100E1D] text-[#8A83AC] hover:border-[#4B4472] hover:text-[#EFEDFC]'}`}>
+      {children}
+    </button>
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="panel p-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-[#8A83AC]" />
+            <input className="input pl-10" placeholder="搜索电影、剧集名称或发行标签，如：沙丘 2160p" value={keyword}
+              onChange={e => setKeyword(e.target.value)} onKeyDown={e => e.key === 'Enter' && runSearch()} />
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[#B7B1D4]">
+            <input type="checkbox" checked={online} onChange={e => setOnline(e.target.checked)} className="accent-[#A09DEE]" />
+            在线抓取频道（关闭则只查本地索引）
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-ghost py-2 text-xs" aria-expanded={showFilters}
+              onClick={() => setShowFilters(!showFilters)}
+              title="搜索前可预设筛选条件，搜索后即时过滤已获取结果">
+              <Filter className="h-4 w-4" /> 筛选条件 {filterCount > 0 && <span className="rounded-full bg-[#A09DEE] px-1.5 text-[11px] font-bold text-[#15112C]">{filterCount}</span>}
+            </button>
+            <button className="btn-ghost py-2" onClick={() => { setPasteOpen(true); setPasteErr(''); }}><Link2 className="h-4 w-4" /> 粘贴分享链接</button>
+            {loading ? (
+              <button className="btn py-2 border border-[#F08AA0]/50 bg-[#F08AA0]/15 text-[#F08AA0] hover:bg-[#F08AA0]/20" onClick={stopSearch}>
+                <Square className="h-3.5 w-3.5 fill-current" /> 停止搜索
+              </button>
+            ) : (
+              <button className="btn-primary py-2" onClick={() => runSearch()}>
+                <Search className="h-4 w-4" /> 搜索资源
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showFilters && (
+          <div className="mt-4 space-y-3 rounded-xl border border-[#2A2542] bg-[#100E1D]/70 p-4">
+            <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+              <div className="space-y-1.5">
+                <div className="label !mb-0">网盘类型</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(DRIVE_META).map(([k, v]) => chip(drives.includes(k), () => setDrives(toggle(drives, k)), v.label))}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="label !mb-0">分辨率</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {RESOLUTIONS.map(r => chip(resolutions.includes(r), () => setResolutions(toggle(resolutions, r)), r))}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="label !mb-0">画质 / 语言</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {chip(hdrOnly, () => setHdrOnly(!hdrOnly), 'HDR / 杜比')}
+                  <select className="input py-1.5 text-xs" value={language} onChange={e => setLanguage(e.target.value)}>
+                    <option value="">全部语言</option>
+                    <option value="国语">国语</option>
+                    <option value="中英双语">中英双语</option>
+                    <option value="简体">简体</option>
+                    <option value="英语">英语</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-3 border-t border-[#2A2542] pt-3">
+              <label className="text-[11px] text-[#8A83AC]">最低评分
+                <select className="input mt-1 py-1.5 text-xs" value={minScore} onChange={e => setMinScore(Number(e.target.value))}>
+                  <option value={0}>不限</option><option value={40}>40 分以上</option>
+                  <option value={60}>60 分以上</option><option value={80}>80 分以上</option>
+                </select>
+              </label>
+              <label className="text-[11px] text-[#8A83AC]">最小体积
+                <select className="input mt-1 py-1.5 text-xs" value={minSizeMB} onChange={e => setMinSizeMB(Number(e.target.value))}>
+                  <option value={0}>不限</option><option value={100}>100 MB 以上</option>
+                  <option value={500}>500 MB 以上</option><option value={1024}>1 GB 以上</option>
+                  <option value={4096}>4 GB 以上</option>
+                </select>
+              </label>
+              <label className="text-[11px] text-[#8A83AC]">最大体积
+                <select className="input mt-1 py-1.5 text-xs" value={maxSizeGB} onChange={e => setMaxSizeGB(Number(e.target.value))}>
+                  <option value={0}>不限</option><option value={5}>5 GB 以内</option>
+                  <option value={20}>20 GB 以内</option><option value={50}>50 GB 以内</option>
+                  <option value={100}>100 GB 以内</option>
+                </select>
+              </label>
+              <label className="text-[11px] text-[#8A83AC]">排序方式
+                <select className="input mt-1 py-1.5 text-xs" value={sortBy} onChange={e => setSortBy(e.target.value)}>
+                  <option value="score">匹配度</option><option value="newest">最新发布</option>
+                  <option value="size_desc">体积从大到小</option><option value="size_asc">体积从小到大</option>
+                </select>
+              </label>
+              <div className="ml-auto flex items-center gap-3">
+                {filterCount > 0 && (
+                  <button className="btn-ghost py-1.5 text-xs" onClick={resetFilters}>
+                    <RotateCcw className="h-3.5 w-3.5" /> 重置筛选
+                  </button>
+                )}
+                <span className="text-[11px] text-[#8A83AC]">搜索前可预设，结果中即时生效</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {msg && <div role="status" className={`mt-3 flex items-center gap-2 rounded-[10px] border px-3 py-2 text-xs ${msgErr ? 'border-[#F08AA0]/30 bg-[#F08AA0]/12 text-[#F08AA0]' : timedOut ? 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]' : 'border-[#42BCDC]/30 bg-[#42BCDC]/10 text-[#8CD9EE]'}`}>{(msgErr || timedOut) ? <AlertCircle className="h-3.5 w-3.5 shrink-0" /> : <Info className="h-3.5 w-3.5 shrink-0" />}{msg}</div>}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#8A83AC]">
+        <span>{loading && (
+          <span className="mr-2 inline-flex items-center gap-1.5 text-[#D6D3FB]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#A09DEE]" />
+            实时搜索中{channelsTotal > 0 ? ` · 频道 ${channelsDone}/${channelsTotal}` : ''}
+          </span>
+        )}{hasResults
+          ? `命中 ${visible.length} / ${items.length} 条结果`
+          : '点击「筛选条件」可预设网盘、分辨率、评分、体积、HDR、语言与排序'}</span>
+        {hasResults && filterCount > 0 && (
+          <button className="inline-flex items-center gap-1 text-[#A09DEE] hover:underline" onClick={resetFilters}>
+            <X className="h-3 w-3" /> 清除全部筛选
+          </button>
+        )}
+      </div>
+
+      {visible.length === 0 ? (
+        <Empty text={loading ? '正在实时抓取并载入结果，可随时点「停止搜索」...' : (filterCount > 0 ? '当前筛选条件下无结果，试试放宽条件' : '输入关键词后点击「搜索资源」，或点击「粘贴分享链接」直接读取并转存')} />
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {visible.map(r => (
+            <div key={r.id} className="panel group flex flex-col p-4 transition duration-150 hover:border-[#A09DEE]/45 hover:shadow-[0_8px_24px_rgba(0,0,0,0.32)]">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="chip border border-[#A09DEE]/30 bg-[#A09DEE]/15 text-[#D6D3FB] font-bold">
+                    <Sparkles className="h-3 w-3" /> {r.score} 分
+                  </span>
+                  {r.tags?.resolution && <span className="chip border border-[#42BCDC]/25 bg-[#42BCDC]/10 text-[#8CD9EE]">{r.tags.resolution}</span>}
+                  {r.tags?.source && <span className="chip border border-[#38325A] bg-[#24203A] text-[#B7B1D4]">{r.tags.source}</span>}
+                </div>
+                <span className={`chip shrink-0 border ${DRIVE_META[r.driveType]?.color || ''}`}>{DRIVE_META[r.driveType]?.label || r.driveType}</span>
+              </div>
+
+              <h3 className="mt-3 line-clamp-2 text-sm font-semibold leading-relaxed" title={r.rawTitle}>{r.rawTitle}</h3>
+              <div className="mt-1.5 line-clamp-1 text-xs text-[#8A83AC]">整理标题：{r.title}</div>
+
+              <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-[#8A83AC]">
+                <span className="rounded-md bg-[#100E1D] px-2 py-1">{formatBytes(r.sizeBytes)}</span>
+                {r.tags?.language && <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.tags.language}</span>}
+                {r.tags?.audio && <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.tags.audio}</span>}
+                {r.tags?.hdr && <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.tags.hdr}</span>}
+                {r.year ? <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.year}</span> : null}
+              </div>
+
+              <div className="mt-auto flex items-center justify-between pt-4">
+                <a href={r.shareUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[11px] text-[#8A83AC] hover:text-[#8CD9EE]">
+                  打开原链接 <ExternalLink className="h-3 w-3" />
+                </a>
+                {submittedIds.includes(r.id) ? (
+                  <button className="btn py-2 text-xs border border-[#63D6A8]/40 bg-[#63D6A8]/12 text-[#63D6A8]" disabled>
+                    <Check className="h-3.5 w-3.5" /> 已提交转存
+                  </button>
+                ) : (
+                  <button className="btn py-2 text-xs border border-[#A09DEE]/50 bg-[#A09DEE]/10 text-[#D6D3FB] hover:bg-[#A09DEE]/20" onClick={() => startTransfer(r)} disabled={busyId === r.id || previewingId === r.id}>
+                    <CloudDownload className="h-3.5 w-3.5" /> {busyId === r.id || previewingId === r.id ? '准备中...' : '一键转存'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {preview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={closePreview}>
+          <div className="panel max-h-[88vh] w-full max-w-2xl overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold">
+                  <CloudDownload className="h-4 w-4 text-[#A09DEE]" /> 选择转存类型与范围
+                </h3>
+                <p className="mt-1 text-xs text-[#8A83AC]" title={preview.resource.rawTitle}>
+                  {preview.resource.rawTitle} · 转存后按 Jellyfin 目录与命名模板自动归位
+                </p>
+              </div>
+              <button className="btn-ghost p-1.5" onClick={closePreview}><X className="h-4 w-4" /></button>
+            </div>
+
+            <div className="mt-4">
+              <div className="label !mb-2">转存为</div>
+              <div className="flex flex-wrap gap-2">
+                {[{ v: 'movie', label: '电影', icon: Film }, { v: 'tv', label: '剧集（按季）', icon: Tv }].map(t => (
+                  <button key={t.v} disabled={pvLoading}
+                    onClick={() => {
+                      setPvMediaType(t.v);
+                      setManualOpen(false); setManualCandidates([]); setManualError(''); setAllowNoMeta(false);
+                      void loadPreview(preview.resource, t.v);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50 ${pvMediaType === t.v
+                      ? 'border-[#A09DEE]/60 bg-[#A09DEE]/15 text-[#D6D3FB]'
+                      : 'border-[#38325A] bg-[#100E1D] text-[#B7B1D4] hover:border-[#4B4472] hover:text-[#EFEDFC]'}`}>
+                    <t.icon className="h-3.5 w-3.5" /> {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {pvLoading ? (
+              <div className="mt-6 py-10 text-center text-xs text-[#B7B1D4]">正在解析分享目录并计算归位路径...</div>
+            ) : pvMediaType === 'tv' ? (
+              <div className="mt-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2A2542] bg-[#100E1D] px-3 py-2.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#EFEDFC]">
+                    <input type="checkbox" checked={pvAllSeasons}
+                      onChange={() => setPvSeasons(pvAllSeasons ? [] : pvSeasonsList.map(g => g.season))}
+                      className="accent-[#A09DEE]" />
+                    全部季（一次性转存所有季）
+                  </label>
+                  <span className="text-[11px] text-[#8A83AC]">共 {pvSeasonsList.length} 季 · 或单独勾选指定季</span>
+                </div>
+
+                {pvSeasonsList.length === 0 && (
+                  <div className="rounded-[10px] border border-[#E6B86B]/30 bg-[#E6B86B]/12 px-3 py-2 text-[11px] text-[#E6B86B]">
+                    未识别到可转存的剧集文件
+                  </div>
+                )}
+
+                <div className="max-h-[46vh] space-y-2 overflow-y-auto pr-1">
+                  {pvSeasonsList.map((g: any) => {
+                    const checked = pvSeasons.includes(g.season);
+                    const open = expandedSeason === g.season;
+                    return (
+                      <div key={g.season} className={`rounded-xl border transition ${checked
+                        ? 'border-[#A09DEE]/50 bg-[#A09DEE]/8' : 'border-[#2A2542] bg-[#100E1D]'}`}>
+                        <div className="flex items-center gap-3 px-3 py-2.5">
+                          <input type="checkbox" checked={checked}
+                            onChange={() => setPvSeasons(prev => prev.includes(g.season) ? prev.filter(s => s !== g.season) : [...prev, g.season])}
+                            className="accent-[#A09DEE]" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#EFEDFC]">
+                              <span>{g.label}</span>
+                              <span className="chip border border-[#38325A] bg-[#24203A] text-[11px] text-[#B7B1D4]">{g.slotCount} 个文件</span>
+                              <span className="text-[11px] font-normal text-[#8A83AC]">{formatBytes(g.totalSize)}</span>
+                            </div>
+                            <div className="mt-1 truncate font-mono tabular-nums text-[11px] text-[#8A83AC]" title={g.fullPath}>
+                              {g.fullPath || `PanShelve/tv/${(g.dirs || []).join('/')}/`}
+                            </div>
+                          </div>
+                          <button className="btn-ghost py-1 text-[11px]" onClick={() => setExpandedSeason(open ? null : g.season)}>
+                            {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} 文件
+                          </button>
+                        </div>
+                        {open && (
+                          <div className="border-t border-[#2A2542] px-3 py-2">
+                            <div className="mb-1.5 text-[11px] text-[#8A83AC]">
+                              按集自动去重并择优（{g.candidateCount} 个候选 → {g.slotCount} 个文件），按模板重命名后归入本季目录
+                            </div>
+                            <div className="max-h-40 space-y-1 overflow-y-auto">
+                              {(g.slots || []).map((s: any, idx: number) => (
+                                <div key={s.best.id + '_' + idx} className="flex items-center justify-between gap-2 text-[11px] text-[#B7B1D4]">
+                                  <span className="shrink-0 font-mono tabular-nums text-[#D6D3FB]">{s.label}</span>
+                                  <span className="truncate" title={s.best.name}>{s.best.name}</span>
+                                  <span className="shrink-0 text-[#8A83AC]">{formatBytes(s.best.size)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                <div className="rounded-xl border border-[#2A2542] bg-[#100E1D] p-3">
+                  <div className="label !mb-1.5">选择要转存的视频文件</div>
+                  <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                    {(preview.data.files || []).map((f: any) => {
+                      const selected = pvSelectedId === f.id;
+                      return (
+                        <label key={f.id} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${selected
+                          ? 'border-[#A09DEE]/60 bg-[#A09DEE]/10' : 'border-[#2A2542] bg-[#100E1D] hover:border-[#4B4472]'}`}>
+                          <input type="radio" name="chosenFile" checked={selected} onChange={() => setPvSelectedId(f.id)}
+                            className="accent-[#A09DEE]" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-xs font-medium">{f.name}</span>
+                              {f.recommended && <span className="chip border border-[#63D6A8]/30 bg-[#63D6A8]/12 text-[11px] text-[#63D6A8]">推荐</span>}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#8A83AC]">
+                              {formatBytes(f.size)} · 评分 {f.score}{f.reason ? ` · ${f.reason}` : ''}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#2A2542] bg-[#100E1D] p-3 text-xs">
+                  <span className="text-[#8A83AC]">归位路径：</span>
+                  <span className="font-mono tabular-nums text-[#D6D3FB]">{preview.data.plan?.fullPath}</span>
+                </div>
+              </div>
+            )}
+
+            {preview.data.plan?.note && (
+              <div className={`mt-3 rounded-xl border px-3 py-2 text-[11px] ${pvTmdbOK
+                ? 'border-[#2A2542] bg-[#100E1D] text-[#8A83AC]' : 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]'}`}>
+                {preview.data.plan.note}
+              </div>
+            )}
+
+            {pvTmdbOK && !pvLoading && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 text-[#63D6A8]">
+                  <Check className="h-3.5 w-3.5" />
+                  已确认元数据：{preview.data.plan?.title}{preview.data.plan?.year ? ` (${preview.data.plan.year})` : ''}
+                  {pvOverride.tmdbId ? ` · TMDB #${pvOverride.tmdbId}` : ' · TMDB'}
+                </span>
+                <button className="text-[#A09DEE] hover:underline" onClick={() => {
+                  setManualOpen(!manualOpen);
+                  setManualTitle(prev => prev || preview.data.plan?.title || preview.resource.title || '');
+                }}>
+                  {manualOpen ? '收起手动指定' : '元数据不对？手动指定标题'}
+                </button>
+              </div>
+            )}
+
+            {manualOpen && !pvLoading && (
+              <div className="mt-3 rounded-xl border border-[#38325A] bg-[#100E1D] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-medium text-[#EFEDFC]">手动输入标题获取元数据</div>
+                  <div className="text-[11px] text-[#8A83AC]">从查询结果中确认作品后，按权威标题/年份重新预览归位路径</div>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <input className="input min-w-[200px] flex-1 py-2 text-xs" placeholder="输入准确片名，如：沙丘2 / Dune Part Two"
+                    value={manualTitle} onChange={e => setManualTitle(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && searchManualCandidates()} />
+                  <input className="input w-24 py-2 text-xs" placeholder="年份(可选)" inputMode="numeric"
+                    value={manualYear} onChange={e => setManualYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    onKeyDown={e => e.key === 'Enter' && searchManualCandidates()} />
+                  <button className="btn-primary py-2 text-xs" disabled={manualSearching || !manualTitle.trim()} onClick={searchManualCandidates}>
+                    <Search className="h-3.5 w-3.5" /> {manualSearching ? '查询中…' : '查询候选'}
+                  </button>
+                </div>
+                {manualError && <div className="mt-2 text-[11px] text-[#F08AA0]">{manualError}</div>}
+                {manualCandidates.length > 0 && (
+                  <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                    {manualCandidates.map((c: any) => (
+                      <button key={c.id || `${c.originalName}-${c.year}`} onClick={() => pickCandidate(c)}
+                        className={`flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition ${pvOverride.tmdbId === c.id && c.id
+                          ? 'border-[#A09DEE]/60 bg-[#A09DEE]/12' : 'border-[#2A2542] bg-[#100E1D] hover:border-[#4B4472]'}`}>
+                        {c.posterPath ? (
+                          <img alt="" className="h-14 w-10 shrink-0 rounded object-cover"
+                            src={'/api/tmdb/poster?path=' + encodeURIComponent(c.posterPath)}
+                            onError={e => { e.currentTarget.style.display = 'none'; }} />
+                        ) : <div className="h-14 w-10 shrink-0 rounded bg-[#1D1A31]" />}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#EFEDFC]">
+                            <span className="truncate">{c.title}</span>
+                            {c.year > 0 && <span className="text-[11px] font-normal text-[#8A83AC]">({c.year})</span>}
+                            {c.voteAverage > 0 && <span className="text-[11px] text-[#D6D3FB]">★ {Number(c.voteAverage).toFixed(1)}</span>}
+                          </div>
+                          {c.originalName && c.originalName !== c.title && (
+                            <div className="truncate text-[11px] text-[#8A83AC]">{c.originalName}</div>
+                          )}
+                          {c.overview && <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#8A83AC]">{c.overview}</div>}
+                        </div>
+                        <span className="shrink-0 text-[11px] text-[#D6D3FB]">选择</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A2542] pt-4">
+              <div className="space-y-1">
+                <span className="text-[11px] text-[#B7B1D4]">
+                  将转存 <strong className="text-[#D6D3FB]">{pvTotalFiles}</strong> 个文件 · {formatBytes(pvTotalBytes)}
+                </span>
+                {!pvTmdbOK && !pvLoading && (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[#E6B86B]">
+                    <input type="checkbox" checked={allowNoMeta} onChange={e => setAllowNoMeta(e.target.checked)} className="accent-[#A09DEE]" />
+                    不获取元数据，仍转存到 temp
+                  </label>
+                )}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <button className="btn-ghost py-2 text-xs" onClick={closePreview}>取消</button>
+                <button className="btn-primary py-2 text-xs" disabled={!pvCanSubmit}
+                  onClick={() => {
+                    const f = (preview.data.files || []).find((x: any) => x.id === pvSelectedId);
+                    submitTransfer(preview.resource, {
+                      mediaType: pvMediaType,
+                      chosenFile: pvMediaType === 'tv' ? undefined : f,
+                      seasons: pvMediaType === 'tv' ? pvSelectedGroups.map(g => g.season) : undefined,
+                      allSeasons: pvMediaType === 'tv' && pvAllSeasons,
+                      manualTitle: pvOverride.manualTitle,
+                      tmdbId: pvOverride.tmdbId,
+                    });
+                  }}>
+                  <CloudDownload className="h-3.5 w-3.5" /> 确认转存
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pasteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={() => !pasteBusy && setPasteOpen(false)}>
+          <div className="panel w-full max-w-xl p-5" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold">
+                  <Link2 className="h-4 w-4 text-[#A09DEE]" /> 输入网盘分享地址
+                </h3>
+                <p className="mt-1 text-xs text-[#8A83AC]">
+                  支持百度网盘 / 115 / 夸克 / 阿里云盘；可包含提取码或夸克目录片段（#/list/share/...），确定后直接读取并按常规流程转存
+                </p>
+              </div>
+              <button className="btn-ghost p-1.5" disabled={pasteBusy} onClick={() => setPasteOpen(false)}><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-4">
+              <label className="label" htmlFor="share-url-input">网盘分享地址</label>
+              <input id="share-url-input" autoFocus className="input font-mono text-xs"
+                placeholder="https://pan.quark.cn/s/01a9cde25802#/list/share/d7ee2e0cbe154afa880f18010ade57ba"
+                value={pasteUrl} onChange={e => { setPasteUrl(e.target.value); setPasteErr(''); }}
+                onKeyDown={e => { if (e.key === 'Enter' && !pasteBusy) void confirmPasteShare(); }} />
+              {pasteErr && (
+                <div className="mt-2 flex items-start gap-1.5 text-[11px] text-[#F08AA0]">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{pasteErr}
+                </div>
+              )}
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#2A2542] pt-4">
+              <span className="text-[11px] text-[#8A83AC]">将自动读取分享目录并打开转存预览</span>
+              <div className="flex shrink-0 gap-2">
+                <button className="btn-ghost py-2 text-xs" disabled={pasteBusy} onClick={() => setPasteOpen(false)}>取消</button>
+                <button className="btn-primary py-2 text-xs" disabled={pasteBusy} onClick={() => void confirmPasteShare()}>
+                  <Link2 className="h-3.5 w-3.5" /> {pasteBusy ? '读取中...' : '确定并转存'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

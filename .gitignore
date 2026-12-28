@@ -1,0 +1,38 @@
+# 编译产物
+/panshelve
+/panshelve.exe
+/web/dist/
+*.o
+*.a
+*.so
+*.dylib
+
+# 依赖包
+node_modules/
+/web/node_modules/
+
+# 运行时数据库与本地数据
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+/data/
+/internal/**/data/
+
+# 环境变量与密钥
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+.cache/
+.DS_Store
+Thumbs.db
+
+# WorkBuddy 本地会话数据
+.workbuddy/

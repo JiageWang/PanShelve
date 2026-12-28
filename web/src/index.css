@@ -1,0 +1,121 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg-page: #0B0A14;
+  --surface: #141224;
+  --surface-elevated: #1D1A31;
+  --input: #100E1D;
+  --surface-hover: #24203A;
+  --sidebar: #0F0D1C;
+  --border-subtle: #2A2542;
+  --border: #38325A;
+  --border-strong: #4B4472;
+  --text-primary: #EFEDFC;
+  --text-secondary: #B7B1D4;
+  --text-muted: #8A83AC;
+  --text-disabled: #635C84;
+  --brand: #A09DEE;
+  --brand-hover: #B4B1F5;
+  --brand-soft: #D6D3FB;
+  --brand-pale: #EAE7FA;
+  --brand-cyan: #42BCDC;
+  --brand-cyan-soft: #8CD9EE;
+  --ink-on-brand: #15112C;
+  --success: #63D6A8;
+  --warning: #E6B86B;
+  --danger: #F08AA0;
+  --info: #7BCDE8;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+/* 始终预留滚动条空间，避免页面切换时滚动条出现/消失导致菜单与内容横向跳动 */
+html { scrollbar-gutter: stable; overflow-y: scroll; }
+body {
+  background-color: var(--bg-page);
+  background-image:
+    radial-gradient(900px 420px at 78% -12%, rgba(160,157,238,0.055), transparent 65%),
+    radial-gradient(700px 360px at 8% 108%, rgba(66,188,220,0.035), transparent 65%);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+*:focus-visible {
+  outline: 2px solid #D6D3FB;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #38325A; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #4B4472; }
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-[#2A2542] bg-[#141224] shadow-[0_1px_2px_rgba(0,0,0,0.18)];
+  }
+  .input {
+    @apply w-full rounded-[10px] border border-[#38325A] bg-[#100E1D] px-3.5 py-2.5 text-sm text-[#EFEDFC] outline-none transition duration-150 ease-out placeholder:text-[#8A83AC] focus:border-[#A09DEE] focus:ring-2 focus:ring-[#A09DEE]/15;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed border border-[#A09DEE] bg-[#A09DEE] text-[#15112C] hover:bg-[#B4B1F5];
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed border border-[#38325A] bg-[#1D1A31] text-[#EFEDFC] hover:border-[#4B4472] hover:bg-[#24203A];
+  }
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed border border-[rgba(240,138,160,0.30)] bg-[rgba(240,138,160,0.12)] text-[#F08AA0] hover:bg-[rgba(240,138,160,0.18)];
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium;
+  }
+  .label {
+    @apply mb-1.5 block text-[11px] font-medium tracking-wide text-[#8A83AC];
+  }
+}
+
+/* 统一所有下拉框外观，去掉操作系统默认箭头与浅色弹层 */
+select,
+select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  color-scheme: dark;
+  cursor: pointer;
+  padding-right: 2.25rem;
+  background-color: #100E1D;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238A83AC' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+  background-size: 15px;
+}
+select.input:hover:not(:disabled) {
+  border-color: #4B4472;
+}
+select.input:focus {
+  border-color: #A09DEE;
+}
+select option,
+select optgroup {
+  background-color: #100E1D;
+  color: #EFEDFC;
+}
+select option:checked,
+select option:hover {
+  background-color: #24203A;
+  color: #D6D3FB;
+}
