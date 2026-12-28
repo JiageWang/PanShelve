@@ -47,14 +47,23 @@ type TmdbMedia struct {
 	Type         string  `json:"type"`
 }
 
-// TmdbSeason 描述 TMDB 中的一季元信息，用于媒体库剧集两层目录展示。
+// TmdbEpisode 描述 TMDB 中一季内的单集元信息。
+type TmdbEpisode struct {
+	EpisodeNumber int    `json:"episodeNumber"`
+	Name          string `json:"name"`
+	AirDate       string `json:"airDate"`
+	Overview      string `json:"overview"`
+}
+
+// TmdbSeason 描述 TMDB 中的一季元信息，用于媒体库剧集三层目录（剧 → 季 → 集）展示。
 type TmdbSeason struct {
-	SeasonNumber int    `json:"seasonNumber"`
-	Name         string `json:"name"`
-	Overview     string `json:"overview"`
-	PosterPath   string `json:"posterPath"`
-	AirDate      string `json:"airDate"`
-	EpisodeCount int    `json:"episodeCount"`
+	SeasonNumber int           `json:"seasonNumber"`
+	Name         string        `json:"name"`
+	Overview     string        `json:"overview"`
+	PosterPath   string        `json:"posterPath"`
+	AirDate      string        `json:"airDate"`
+	EpisodeCount int           `json:"episodeCount"`
+	Episodes     []TmdbEpisode `json:"episodes,omitempty"`
 }
 
 var (
@@ -341,15 +350,25 @@ func GetTmdbSeason(tvID, season int) *TmdbSeason {
 		PosterPath   string `json:"poster_path"`
 		AirDate      string `json:"air_date"`
 		Episodes     []struct {
-			EpisodeNumber int `json:"episode_number"`
+			EpisodeNumber int    `json:"episode_number"`
+			Name          string `json:"name"`
+			AirDate       string `json:"air_date"`
+			Overview      string `json:"overview"`
 		} `json:"episodes"`
 	}
 	if err := tmdbGet(fmt.Sprintf("/tv/%d/season/%d", tvID, season), nil, &resp); err != nil {
 		return nil
 	}
+	eps := make([]TmdbEpisode, 0, len(resp.Episodes))
+	for _, e := range resp.Episodes {
+		eps = append(eps, TmdbEpisode{
+			EpisodeNumber: e.EpisodeNumber, Name: e.Name, AirDate: e.AirDate, Overview: e.Overview,
+		})
+	}
 	return &TmdbSeason{
 		SeasonNumber: resp.SeasonNumber, Name: resp.Name, Overview: resp.Overview,
 		PosterPath: resp.PosterPath, AirDate: resp.AirDate, EpisodeCount: len(resp.Episodes),
+		Episodes: eps,
 	}
 }
 

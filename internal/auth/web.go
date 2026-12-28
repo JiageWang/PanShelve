@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 
@@ -17,9 +16,10 @@ import (
 )
 
 type User struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	ID                 int64  `json:"id"`
+	Username           string `json:"username"`
+	Role               string `json:"role"`
+	MustChangePassword bool   `json:"mustChangePassword,omitempty"`
 }
 
 type ctxKey struct{}
@@ -69,12 +69,18 @@ func InitAdmin() error {
 	if err != nil {
 		return err
 	}
-	_, err = db.DB.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')", config.C.InitAdminUser, hash)
+	mustChange := 0
+	if config.C.GeneratedAdminPass {
+		mustChange = 1
+	}
+	_, err = db.DB.Exec("INSERT INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, 'admin', ?)",
+		config.C.InitAdminUser, hash, mustChange)
 	if err != nil {
 		return err
 	}
-	if os.Getenv("INIT_ADMIN_PASSWORD") == "" {
-		slog.Warn("默认管理员已创建，请登录后修改密码", "username", config.C.InitAdminUser, "password", config.C.InitAdminPass)
+	if config.C.GeneratedAdminPass {
+		// 只提示密码文件路径，绝不把初始密码写入日志。
+		slog.Warn("已生成随机初始管理员密码，请登录后立即修改", "username", config.C.InitAdminUser, "passwordFile", config.C.AdminPassHint)
 	}
 	return nil
 }
@@ -83,8 +89,9 @@ func Login(username, password string) (string, User, error) {
 	var u User
 	var hash string
 	var ver int
-	err := db.DB.QueryRow("SELECT id, username, role, password_hash, token_version FROM users WHERE username = ?", username).
-		Scan(&u.ID, &u.Username, &u.Role, &hash, &ver)
+	var mustChange int
+	err := db.DB.QueryRow("SELECT id, username, role, password_hash, token_version, must_change_password FROM users WHERE username = ?", username).
+		Scan(&u.ID, &u.Username, &u.Role, &hash, &ver, &mustChange)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return "", u, errors.New("用户名或密码错误")
@@ -95,7 +102,8 @@ func Login(username, password string) (string, User, error) {
 		return "", u, errors.New("用户名或密码错误")
 	}
 	setTokenVersion(u.ID, ver)
-	token, err := core.SignJWT(u.ID, u.Username, u.Role, ver)
+	u.MustChangePassword = mustChange != 0
+	token, err := core.SignJWTWithPolicy(u.ID, u.Username, u.Role, ver, u.MustChangePassword)
 	return token, u, err
 }
 
@@ -114,9 +122,38 @@ func ChangePassword(userID int64, oldPass, newPass string) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.DB.Exec("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?", newHash, userID)
+	var ver int
+	err = db.DB.QueryRow("UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ? RETURNING token_version", newHash, userID).
+		Scan(&ver)
+	if err != nil {
+		// 旧版 SQLite 不支持 RETURNING 时退化为查询
+		if _, e := db.DB.Exec("UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?", newHash, userID); e != nil {
+			return e
+		}
+		if e := db.DB.QueryRow("SELECT token_version FROM users WHERE id = ?", userID).Scan(&ver); e != nil {
+			return e
+		}
+	}
 	invalidateTokenVersion(userID)
-	return err
+	setTokenVersion(userID, ver)
+	return nil
+}
+
+// RevokeFromRequest 登出时自增 token_version，使已签发的 JWT 立即失效，
+// 而不只是清除浏览器 Cookie（避免令牌被复制后继续使用）。
+func RevokeFromRequest(r *http.Request) {
+	token := tokenFromRequest(r)
+	if token == "" {
+		return
+	}
+	claims, err := core.VerifyJWT(token)
+	if err != nil {
+		return
+	}
+	if _, err := db.DB.Exec("UPDATE users SET token_version = token_version + 1 WHERE id = ?", claims.UID); err != nil {
+		return
+	}
+	invalidateTokenVersion(claims.UID)
 }
 
 func tokenFromRequest(r *http.Request) string {
@@ -153,6 +190,10 @@ func Middleware(next http.HandlerFunc) http.HandlerFunc {
 		claims, ok := Authenticate(r)
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "未登录或登录已过期"})
+			return
+		}
+		if claims.MustChange && r.URL.Path != "/api/auth/password" {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "首次登录必须修改管理员密码", "mustChangePassword": true})
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxKey{}, claims)

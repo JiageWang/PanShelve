@@ -25,10 +25,24 @@ type browserAutoSession struct {
 	mu      sync.Mutex
 	creds   drives.Credentials
 	stopped bool
+	claimed bool // 防止并发轮询同一会话时重复写入凭据
 }
 
 var browserAutoSessions = map[string]*browserAutoSession{}
 var browserAutoMu sync.Mutex
+
+// cleanupBrowserAutoSessions 回收过期会话；终态会话保留 1 分钟供前端读取结果。
+func cleanupBrowserAutoSessions() {
+	browserAutoMu.Lock()
+	defer browserAutoMu.Unlock()
+	for id, s := range browserAutoSessions {
+		age := time.Since(s.CreatedAt)
+		terminal := s.Status == "success" || s.Status == "failed"
+		if age > 5*time.Minute || (terminal && age > time.Minute) {
+			delete(browserAutoSessions, id)
+		}
+	}
+}
 
 func handleBrowserAuto(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -80,12 +94,8 @@ func handleBrowserWindowStart(w http.ResponseWriter, r *http.Request) {
 		Message:   "正在打开浏览器自动登录窗口...",
 		CreatedAt: time.Now(),
 	}
+	cleanupBrowserAutoSessions()
 	browserAutoMu.Lock()
-	for id, old := range browserAutoSessions {
-		if time.Since(old.CreatedAt) > 5*time.Minute {
-			delete(browserAutoSessions, id)
-		}
-	}
 	browserAutoSessions[s.ID] = s
 	browserAutoMu.Unlock()
 	go func() {
@@ -105,6 +115,7 @@ func handleBrowserWindowStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBrowserWindowStatus(w http.ResponseWriter, r *http.Request) {
+	cleanupBrowserAutoSessions()
 	browserAutoMu.Lock()
 	s := browserAutoSessions[r.PathValue("id")]
 	browserAutoMu.Unlock()
@@ -118,12 +129,23 @@ func handleBrowserWindowStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	creds := s.creds
 	st, msg, source, name, typ, accID := s.Status, s.Message, s.Source, s.Name, s.Type, s.AccountID
+	if st == "success" && accID == 0 && creds != nil {
+		if s.claimed {
+			s.mu.Unlock()
+			writeJSON(w, 200, map[string]any{
+				"id": s.ID, "status": "waiting", "message": "凭据正在加密保存，请稍候刷新",
+				"source": source, "accountId": 0,
+			})
+			return
+		}
+		s.claimed = true
+	}
 	s.mu.Unlock()
 	if st == "success" && accID == 0 && creds != nil {
 		acc, err := upsertCredentials(name, typ, creds)
 		if err != nil {
 			s.mu.Lock()
-			s.Status, s.Message = "failed", err.Error()
+			s.Status, s.Message, s.claimed = "failed", err.Error(), false
 			s.mu.Unlock()
 			st, msg = "failed", err.Error()
 		} else {

@@ -82,11 +82,12 @@
 
 ```bash
 cp .env.example .env
-# 编辑 .env，务必修改 JWT_SECRET 与 INIT_ADMIN_PASSWORD
+# 可选：在 .env 中设置至少 32 字符的随机 JWT_SECRET 与 8 位以上强密码；
+# 留空则自动生成随机密钥与初始密码并持久化到 ./data，首次登录会强制改密
 docker compose up -d --build
 ```
 
-浏览器打开 `http://<你的主机>:8099`，使用 `.env` 中设置的管理员账号密码登录（**首次登录后请及时修改密码**）。
+浏览器打开 `http://<你的主机>:8099` 登录。若未手动配置 `INIT_ADMIN_PASSWORD`，初始密码保存在 `./data/.init_admin_password`（权限 0600），首次登录后必须修改；`JWT_SECRET` 同时派生网盘凭据加密密钥，请妥善备份 `./data/.jwt_secret`，更换后需重新授权网盘。
 
 容器只挂载 `./data` 保存配置与海报，无需为视频挂载任何本地目录——所有媒体都在你自己的网盘里。
 

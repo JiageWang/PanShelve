@@ -96,6 +96,10 @@ func executeBatchJob(
 	for i := range cp.Items {
 		it := &cp.Items[i]
 		if it.OrgInput != nil && it.OrgInput.TmdbOK {
+			if base == nil {
+				b := *it.OrgInput
+				base = &b
+			}
 			continue
 		}
 		orgInput := buildBatchOrganizeInput(res, it.Chosen, base, cp.Selection)
@@ -117,12 +121,30 @@ func executeBatchJob(
 	writtenSidecars := map[string]bool{}
 	doneBytes := int64(0)
 	var lastPath string
+	failed := 0
 	for i := range cp.Items {
 		it := &cp.Items[i]
 		if err := checkCancelled(j.ID); err != nil {
 			return err
 		}
 		if it.Done {
+			// 修复历史残留：检查点记录了标准目标名，但网盘内实际仍是原始文件名（曾发生重命名失败）
+			if org != nil && it.RemoteFile != nil && it.OrgInput != nil && it.OrgInput.TmdbOK {
+				if _, expected, perr := metadata.BuildRemotePath(*it.OrgInput); perr == nil && expected != "" &&
+					strings.HasSuffix(it.CloudPath, "/"+expected) && !strings.EqualFold(it.RemoteFile.Name, expected) {
+					size := it.RemoteFile.Size
+					if size <= 0 {
+						size = it.Chosen.Size
+					}
+					probe := &drives.DriveFile{ID: it.RemoteFile.ID, Name: it.RemoteFile.Name, Size: size}
+					if _, _, rerr := organizeRemoteFileWithResult(org, account, folders, probe, *it.OrgInput); rerr != nil {
+						core.LogWarn("Pipeline", fmt.Sprintf("修复已完成文件命名失败（%s）: %v", it.RemoteFile.Name, rerr))
+					} else {
+						it.RemoteFile.Name = expected
+						saveCheckpoint(j.ID, payload, *cp)
+					}
+				}
+			}
 			doneBytes += it.Chosen.Size
 			if it.CloudPath != "" {
 				lastPath = it.CloudPath
@@ -135,8 +157,17 @@ func executeBatchJob(
 			cloudPath = drives.Label(account.Type) + "/" + tempPath + "/" + it.RemoteFile.Name
 		}
 		if org != nil && it.RemoteFile != nil && it.OrgInput != nil && it.OrgInput.TmdbOK {
-			folderID := ""
-			cloudPath, folderID = organizeRemoteFileWithSidecar(org, account, folders, it.RemoteFile, *it.OrgInput)
+			var folderID string
+			var oerr error
+			cloudPath, folderID, oerr = organizeRemoteFileWithResult(org, account, folders, it.RemoteFile, *it.OrgInput)
+			if oerr != nil {
+				// 保留该条未完成状态：任务结束时返回错误，用户点击「恢复任务」只重试失败项
+				failed++
+				it.CloudPath = cloudPath
+				core.LogWarn("Pipeline", fmt.Sprintf("文件 %s 重命名归位失败（已保留检查点，恢复任务可重试）: %v", it.Chosen.Name, oerr))
+				saveCheckpoint(j.ID, payload, *cp)
+				continue
+			}
 			if folderID != "" && !strings.Contains(cloudPath, "/"+drives.FolderTemp+"/") && !writtenSidecars[folderID] {
 				writtenSidecars[folderID] = true
 				sidecar := metadata.SidecarFromOrganizeInput(*it.OrgInput, string(res.MediaType))
@@ -154,6 +185,10 @@ func executeBatchJob(
 		saveCheckpoint(j.ID, payload, *cp)
 		progress := 0.8 + 0.2*float64(i+1)/float64(len(cp.Items))
 		UpdateJob(j.ID, "running", StageRenaming, progress, doneBytes, totalSize, nil, stringPtr(cloudPath))
+	}
+	if failed > 0 {
+		saveCheckpoint(j.ID, payload, *cp)
+		return fmt.Errorf("有 %d 个文件重命名或归位失败，已完成的文件已保存，点击「恢复任务」可仅重试失败项", failed)
 	}
 
 	cp.Stage = StageCompleted

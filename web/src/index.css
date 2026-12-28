@@ -25,7 +25,7 @@
   /* 文字 */
   --ink: #181818;
   --text-secondary: #525252;
-  --text-muted: #8a8a8a;
+  --text-muted: #6b6b6b;
   --text-disabled: #b5b5b5;
   --ink-on-brand: #ffffff;
 
@@ -35,9 +35,9 @@
   --brand-soft: #1c1c1c;
   --brand-pale: #f3f3f3;
 
-  /* 红色点缀：仅用于「查看全部」、状态红点与异常 */
-  --accent: #e5484d;
-  --accent-hover: #d13438;
+  /* 红色点缀：仅用于状态红点与异常，文字对比度满足 WCAG AA */
+  --accent: #cf3338;
+  --accent-hover: #b3292e;
 
   /* 语义状态 */
   --success: #16803c;
@@ -68,12 +68,13 @@
   --font-body: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
 
-  /* 字阶 */
+  /* 字阶：收敛为 11 / 12 / 14 / 20 / 26 五档 */
+  --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
+  --text-sm: 0.875rem;
   --text-base: 0.875rem;
-  --text-lg: 1.125rem;
-  --text-xl: 1.375rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.625rem;
 
   /* 统一圆角：6 / 10 / 12 */
   --radius-sm: 6px;
@@ -128,7 +129,7 @@ h1, h2, h3, h4, .font-display {
     @apply rounded-[10px] border border-[var(--border)] bg-[var(--surface)];
   }
   .input {
-    @apply w-full rounded-[8px] border border-[var(--border)] bg-[var(--input)] px-3 py-2 text-[13px] text-[var(--ink)] outline-none transition duration-150 ease-out placeholder:text-[var(--text-muted)] focus:border-[var(--ink)] focus:ring-[2px] focus:ring-[var(--ink)]/8;
+    @apply min-w-0 w-full rounded-[8px] border border-[var(--border)] bg-[var(--input)] px-3 py-2 text-[14px] text-[var(--ink)] outline-none transition duration-150 ease-out placeholder:text-[var(--text-muted)] focus:border-[var(--ink)] focus:ring-[2px] focus:ring-[var(--ink)]/8;
   }
   .btn {
     @apply inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[13px] font-medium transition duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-45;
@@ -166,9 +167,9 @@ h1, h2, h3, h4, .font-display {
   .notice-ok { @apply border-[var(--success)]/20 bg-[var(--success-bg)] text-[var(--success)]; }
   .notice-warn { @apply border-[var(--warning)]/20 bg-[var(--warning-bg)] text-[var(--warning)]; }
   .notice-err { @apply border-[var(--danger)]/20 bg-[var(--danger-bg)] text-[var(--danger)]; }
-  /* 红色「查看全部 >」链接 */
+  /* 次级跳转链接：克制中性色，红色仅留给状态与异常 */
   .link-more {
-    @apply inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--accent)] transition hover:text-[var(--accent-hover)];
+    @apply inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--ink)];
   }
 }
 
@@ -212,14 +213,45 @@ code, pre, .font-mono { font-family: var(--font-mono); }
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes slide-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes slide-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(6px); }
+}
+@keyframes enter-forward {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes enter-back {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes modal-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(4px) scale(0.99); }
+}
 /* 使用 backwards 而非 both：动画结束后不残留 transform，
    避免给内部 position:fixed 弹层创建错误的包含块 */
 @media (prefers-reduced-motion: no-preference) {
   .enter-1 { animation: enter-up 340ms var(--ease-out) backwards; }
   .enter-2 { animation: enter-up 340ms var(--ease-out) 60ms backwards; }
   .enter-3 { animation: enter-up 340ms var(--ease-out) 120ms backwards; }
+  .page-enter { animation: enter-up 260ms var(--ease-out) backwards; }
+  .page-forward { animation: enter-forward 240ms var(--ease-out) backwards; }
+  .page-back { animation: enter-back 240ms var(--ease-out) backwards; }
   .modal-enter { animation: enter-pop 220ms var(--ease-out) backwards; }
+  .modal-exit { animation: modal-out 140ms ease-in forwards; }
   .scrim-enter { animation: fade-in 160ms ease-out backwards; }
+  .scrim-exit { animation: fade-out 140ms ease-in forwards; }
+  .toast-enter { animation: slide-in 180ms var(--ease-out) backwards; }
+  .toast-exit { animation: slide-out 150ms ease-in forwards; }
 }
 /* 侧栏宽度由 CSS 变量驱动，支持拖拽调整与折叠 */
 @media (min-width: 768px) {

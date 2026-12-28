@@ -74,16 +74,16 @@ func TestPathsConfigNormalizeAndTempRoot(t *testing.T) {
 
 func TestCleanLocalPathRoot(t *testing.T) {
 	cases := map[string]string{
-		"/Volumes/Media/Movies":        "/Volumes/Media/Movies",
-		"  /媒体/../本地电影//  ":         "/本地电影",
-		`D:\Media\TV\`:                 "D:/Media/TV",
-		"c:/media/./movies":            "C:/media/movies",
-		"":                             "",
-		"Media/Movies":                 "",
-		`\\my\shared\movies`:           "",
-		"/":                            "",
-		"D:/":                          "",
-		"/media\x00bad":                "",
+		"/Volumes/Media/Movies": "/Volumes/Media/Movies",
+		"  /媒体/../本地电影//  ":     "/本地电影",
+		`D:\Media\TV\`:          "D:/Media/TV",
+		"c:/media/./movies":     "C:/media/movies",
+		"":                      "",
+		"Media/Movies":          "",
+		`\\my\shared\movies`:    "",
+		"/":                     "",
+		"D:/":                   "",
+		"/media\x00bad":         "",
 	}
 	for raw, want := range cases {
 		if got := CleanLocalPathRoot(raw); got != want {

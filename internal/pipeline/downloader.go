@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"panshelve/internal/core"
@@ -65,6 +67,12 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 			float64(res.ContentLength)/(1<<30), float64(free)/(1<<30))
 	}
 	appendMode := res.StatusCode == http.StatusPartialContent
+	if appendMode {
+		start, ok := parseContentRangeStart(res.Header.Get("Content-Range"))
+		if !ok || start != existing {
+			return fmt.Errorf("服务器返回的续传起点与本地文件不匹配（请求 %d，响应 %q），已中止以免文件损坏", existing, res.Header.Get("Content-Range"))
+		}
+	}
 	flags := os.O_CREATE | os.O_WRONLY
 	if appendMode {
 		flags |= os.O_APPEND
@@ -111,4 +119,22 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 		opts.OnProgress(done, total)
 	}
 	return nil
+}
+
+// parseContentRangeStart 解析 "bytes <start>-<end>/<total>" 的起始偏移。
+func parseContentRangeStart(v string) (int64, bool) {
+	v = strings.TrimSpace(v)
+	if !strings.HasPrefix(strings.ToLower(v), "bytes ") {
+		return 0, false
+	}
+	rest := strings.TrimSpace(v[6:])
+	idx := strings.IndexByte(rest, '-')
+	if idx <= 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(rest[:idx], 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }

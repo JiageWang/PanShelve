@@ -28,6 +28,9 @@ export async function apiRaw<T = any>(path: string, opts: RequestInit = {}): Pro
       setToken('');
       window.dispatchEvent(new Event('panshelve:logout'));
     }
+    if (res.status === 403 && data?.mustChangePassword && !path.includes('/auth/password')) {
+      window.dispatchEvent(new Event('panshelve:must-change-password'));
+    }
     throw new ApiError(res.status, data?.error || `请求失败 (${res.status})`);
   }
   return { data: data as T, headers: res.headers };

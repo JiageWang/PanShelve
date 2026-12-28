@@ -5,7 +5,7 @@ import {
   LogOut, Menu, PanelLeftClose, PanelLeftOpen, Radio, ScrollText, Search, Settings, X,
 } from 'lucide-react';
 import { connectEvents, getToken, post, setToken } from './lib/api';
-import Login from './pages/Login';
+import Login, { ForceChangePassword } from './pages/Login';
 import HomePage from './pages/Home';
 import LogsPage from './pages/Logs';
 import MediaLibraryPage from './pages/MediaLibrary';
@@ -14,6 +14,8 @@ import ChannelsPage from './pages/Channels';
 import DrivesPage from './pages/Drives';
 import JobsPage from './pages/Jobs';
 import SettingsPage from './pages/Settings';
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 // 紧凑侧栏：先日常入口，再采集与系统，参照参考页分组结构
 const nav = [
@@ -29,19 +31,25 @@ const nav = [
 
 export default function App() {
   const [authed, setAuthed] = useState(!!getToken());
+  const [mustChange, setMustChange] = useState(false);
   const [sseOk, setSseOk] = useState(false);
   const [tick, setTick] = useState(0);
-  const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err'; closing?: boolean } | null>(null);
   const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => setToast({ text, kind });
 
   useEffect(() => {
-    const onLogout = () => setAuthed(false);
+    const onLogout = () => { setAuthed(false); setMustChange(false); };
+    const onChangeRequired = () => setMustChange(true);
     window.addEventListener('panshelve:logout', onLogout);
-    return () => window.removeEventListener('panshelve:logout', onLogout);
+    window.addEventListener('panshelve:must-change-password', onChangeRequired);
+    return () => {
+      window.removeEventListener('panshelve:logout', onLogout);
+      window.removeEventListener('panshelve:must-change-password', onChangeRequired);
+    };
   }, []);
 
   useEffect(() => {
-    if (!authed) return;
+    if (!authed || mustChange) return;
     const stop = connectEvents((topic, data) => {
       setTick(t => t + 1);
       if (topic === 'job' && data?.action === 'updated') {
@@ -63,10 +71,15 @@ export default function App() {
   }, [authed]);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.kind === 'err' ? 8000 : 5500);
+    if (!toast || toast.closing) return;
+    const t = setTimeout(() => setToast(cur => cur ? { ...cur, closing: true } : null), toast.kind === 'err' ? 8000 : 5500);
     return () => clearTimeout(t);
   }, [toast]);
+  useEffect(() => {
+    if (!toast?.closing) return;
+    const t = setTimeout(() => setToast(null), 150);
+    return () => clearTimeout(t);
+  }, [toast?.closing]);
 
   const doLogout = async () => {
     await post('/api/auth/logout').catch(() => {});
@@ -74,18 +87,20 @@ export default function App() {
     setAuthed(false);
   };
 
-  if (!authed) return <Login onSuccess={() => setAuthed(true)} />;
+  if (!authed) return <Login onSuccess={mc => { setAuthed(true); setMustChange(!!mc); }} />;
+  if (mustChange) return <ForceChangePassword onDone={() => setMustChange(false)} />;
 
   return (
     <HashRouter>
-      <Shell sseOk={sseOk} tick={tick} onLogout={doLogout} toast={toast} onToast={showToast} onDismissToast={() => setToast(null)} />
+      <Shell sseOk={sseOk} tick={tick} onLogout={doLogout} toast={toast} onToast={showToast}
+        onDismissToast={() => setToast(cur => cur && !cur.closing ? { ...cur, closing: true } : cur)} />
     </HashRouter>
   );
 }
 
 function Shell({ sseOk, tick, onLogout, toast, onToast, onDismissToast }: {
   sseOk: boolean; tick: number; onLogout: () => void;
-  toast: { text: string; kind: 'ok' | 'err' } | null;
+  toast: { text: string; kind: 'ok' | 'err'; closing?: boolean } | null;
   onToast: (msg: string, kind?: 'ok' | 'err') => void;
   onDismissToast: () => void;
 }) {
@@ -212,13 +227,13 @@ function Shell({ sseOk, tick, onLogout, toast, onToast, onDismissToast }: {
                 isCollapsed ? (
                   <div className="mx-1 my-2.5 border-t border-[var(--border)]" />
                 ) : (
-                  <div className="px-2.5 pb-1 pt-4 text-[10px] font-medium tracking-[0.04em] text-[var(--text-muted)]">
+                  <div className="px-2.5 pb-1 pt-4 text-[11px] font-medium tracking-[0.04em] text-[var(--text-muted)]">
                     {item.group}
                   </div>
                 )
               )}
               <NavLink to={item.to} end={item.to === '/'} title={isCollapsed ? item.label : undefined}
-                className={({ isActive }) => `flex h-[32px] items-center rounded-[6px] text-[12.5px] transition duration-150 ${
+                className={({ isActive }) => `flex h-[32px] items-center rounded-[6px] text-[12px] transition duration-150 ${
                   isCollapsed ? 'justify-center px-0' : 'gap-2 px-2.5'
                 } ${
                   isActive
@@ -249,7 +264,7 @@ function Shell({ sseOk, tick, onLogout, toast, onToast, onDismissToast }: {
               <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--ink)] text-[11px] font-bold text-[var(--ink-on-brand)]">P</div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[11px] font-semibold text-[var(--ink)]">管理员</div>
-                <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                   <span className={`h-1.5 w-1.5 rounded-full ${sseOk ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`} />
                   {sseOk ? '已连接' : '重连中'}
                 </div>
@@ -295,32 +310,35 @@ function Shell({ sseOk, tick, onLogout, toast, onToast, onDismissToast }: {
 
       <div className="app-main flex min-w-0 flex-col">
         {/* 顶部居中胶囊搜索：无厚重顶栏，仅一条细底线 */}
-        <header className="sticky top-0 z-20 flex h-[52px] items-center justify-center gap-2 border-b border-[var(--border)] bg-[var(--bg-page)]/92 px-4 backdrop-blur-sm">
+        <header className="sticky top-0 z-20 flex h-[52px] items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-page)]/92 px-3 backdrop-blur-sm md:justify-center md:px-4">
           <button onClick={() => setDrawerOpen(true)} aria-label="打开菜单"
-            className="absolute left-3 grid h-8 w-8 place-items-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] md:hidden">
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] md:hidden">
             <Menu className="h-[18px] w-[18px]" />
           </button>
           <button type="button" onClick={quickSearch}
-            className="flex h-[32px] w-full max-w-[320px] items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 text-left text-[12px] text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]">
+            className="flex h-[32px] min-w-0 flex-1 items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 text-left text-[12px] text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)] md:w-[320px] md:flex-none">
             <Search className="h-[13px] w-[13px] shrink-0" />
             <span className="min-w-0 flex-1 truncate">搜索电影、剧集、资源</span>
-            <kbd className="hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-block">Ctrl K</kbd>
+            <kbd className="hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)] sm:inline-block">{IS_MAC ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1">
-          {/* 搜索页常驻挂载以保留筛选条件与结果；其余页面切换即卸载 */}
+          {/* 搜索页常驻挂载以保留筛选条件，隐藏时不渲染 DOM；其余页面切换即卸载 */}
           <div style={{ display: loc.pathname === '/search' ? undefined : 'none' }}>
-            <SearchPage focusTick={focusTick} />
+            <SearchPage focusTick={focusTick} active={loc.pathname === '/search'} />
           </div>
-          {renderPage(loc.pathname)}
+          <div key={'/' + (loc.pathname.split('/')[1] || '')} className="page-enter">
+            {renderPage(loc.pathname)}
+          </div>
         </main>
       </div>
 
       {toast && (
-        <div role="status" aria-live="polite" className={`fixed bottom-5 right-5 z-[60] flex max-w-md items-center gap-2 rounded-[10px] border bg-[var(--surface)] px-3.5 py-2.5 text-[12px] shadow-[var(--shadow-2)] ${
-          toast.kind === 'err' ? 'border-[var(--danger)]/25 text-[var(--danger)]' : 'border-[var(--border)] text-[var(--ink)]'
-        }`}>
+        <div role="status" aria-live={toast.kind === 'err' ? 'assertive' : 'polite'}
+          className={`fixed bottom-5 right-5 z-[60] flex max-w-md items-center gap-2 rounded-[10px] border bg-[var(--surface)] px-3.5 py-2.5 text-[12px] shadow-[var(--shadow-2)] ${toast.closing ? 'toast-exit' : 'toast-enter'} ${
+            toast.kind === 'err' ? 'border-[var(--danger)]/25 text-[var(--danger)]' : 'border-[var(--border)] text-[var(--ink)]'
+          }`}>
           {toast.kind === 'err' ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />}
           <span className="min-w-0 flex-1">{toast.text}</span>
           <button type="button" onClick={onDismissToast} aria-label="关闭通知"

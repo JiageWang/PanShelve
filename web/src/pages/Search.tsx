@@ -42,7 +42,7 @@ function linkKey(r: any): string {
   return `${drive}:${code}`;
 }
 
-export default function SearchPage({ focusTick = 0 }: { focusTick?: number }) {
+export default function SearchPage({ focusTick = 0, active = true }: { focusTick?: number; active?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [keyword, setKeyword] = useState('');
   const [online, setOnline] = useState(true);
@@ -380,6 +380,9 @@ export default function SearchPage({ focusTick = 0 }: { focusTick?: number }) {
     </button>
   );
 
+  // 隐藏时保留组件状态与筛选条件，但不渲染 DOM，降低空闲页面开销
+  if (!active) return null;
+
   return (
     <div className="enter-1 mx-auto w-full max-w-[1280px] space-y-5 px-4 pb-12 pt-7 sm:px-6">
       {/* 搜索框：大输入区 + 黑色主操作，减少理解成本 */}
@@ -410,7 +413,7 @@ export default function SearchPage({ focusTick = 0 }: { focusTick?: number }) {
             <button className={`btn-ghost h-8 py-0 text-xs ${showFilters ? 'border-[var(--brand)]/40 bg-[var(--brand-pale)] text-[var(--brand-soft)]' : ''}`}
               aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}
               title="搜索前可预设筛选条件，搜索后即时过滤已获取结果">
-              <Filter className="h-3.5 w-3.5" /> 筛选条件 {filterCount > 0 && <span className="rounded-full bg-[var(--ink)] px-1.5 text-[10px] font-bold text-white">{filterCount}</span>}
+              <Filter className="h-3.5 w-3.5" /> 筛选条件 {filterCount > 0 && <span className="rounded-full bg-[var(--ink)] px-1.5 text-[11px] font-bold text-white">{filterCount}</span>}
             </button>
             <button className="btn-ghost h-8 py-0 text-xs" onClick={() => { setPasteOpen(true); setPasteErr(''); }}>
               <Link2 className="h-3.5 w-3.5" /> 粘贴分享链接
@@ -522,7 +525,7 @@ export default function SearchPage({ focusTick = 0 }: { focusTick?: number }) {
                 <span className={`chip shrink-0 border ${DRIVE_META[r.driveType]?.color || ''}`}>{DRIVE_META[r.driveType]?.label || r.driveType}</span>
               </div>
 
-              <h3 className="mt-3 line-clamp-2 text-[13px] font-semibold leading-relaxed" title={r.rawTitle}>{r.rawTitle}</h3>
+              <h3 className="mt-3 line-clamp-2 text-[14px] font-semibold leading-relaxed" title={r.rawTitle}>{r.rawTitle}</h3>
               <div className="mt-1 line-clamp-1 text-xs text-[var(--text-muted)]">整理标题：{r.title}</div>
 
               <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-[var(--text-secondary)]">

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,11 +112,44 @@ func proxyURL() string {
 	return ""
 }
 
+// ValidateProxyURL 校验代理地址格式与协议，拒绝 file/gopher 等危险 scheme 与非法端口。
+// 局域网代理（如 192.168.1.10:7890）是 NAS 常见部署，予以允许。
+func ValidateProxyURL(raw string) error {
+	u := normalizeProxy(raw)
+	if u == "" {
+		return nil
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return errors.New("代理地址格式不正确")
+	}
+	switch parsed.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return errors.New("仅支持 http / https / socks5 代理")
+	}
+	host := parsed.Hostname()
+	if host == "" || strings.ContainsAny(host, " \t\r\n") {
+		return errors.New("代理地址缺少有效主机")
+	}
+	if p := parsed.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("代理端口无效")
+		}
+	}
+	return nil
+}
+
 // 按代理地址缓存 Transport，复用 TCP/TLS 长连接。
 // 扫码登录等多步请求必须走同一出口 IP 与连接，否则代理按连接切换节点会被百度判为「验证信息已过期」。
+// 缓存容量有上限，避免用户反复试连不同地址导致 Transport 无限增长。
+const maxCachedTransports = 16
+
 var (
 	transportMu    sync.Mutex
 	transportCache = map[string]*http.Transport{}
+	transportOrder []string
 )
 
 func cachedTransport(proxyStr string) *http.Transport {
@@ -128,7 +162,16 @@ func cachedTransport(proxyStr string) *http.Transport {
 		return t
 	}
 	t := newTransport(proxyStr)
+	if len(transportCache) >= maxCachedTransports && len(transportOrder) > 0 {
+		oldest := transportOrder[0]
+		transportOrder = transportOrder[1:]
+		if old := transportCache[oldest]; old != nil {
+			old.CloseIdleConnections()
+			delete(transportCache, oldest)
+		}
+	}
 	transportCache[proxyStr] = t
+	transportOrder = append(transportOrder, proxyStr)
 	return t
 }
 

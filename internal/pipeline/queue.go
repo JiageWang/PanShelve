@@ -153,6 +153,35 @@ func findExistingJob(resourceID int64) (*Job, error) {
 	return &j, nil
 }
 
+// findExistingLocalJob 按「key + season」或本地目录查找已有本地下载任务，
+// 弥补本地下载 resource_id 恒为 0 导致无法去重的问题。
+func findExistingLocalJob(payload map[string]any) (*Job, error) {
+	key := payloadStr(payload, "key")
+	season := payloadInt(payload, "season")
+	localPath := payloadStr(payload, "localPath")
+	if key == "" && localPath == "" {
+		return nil, nil
+	}
+	rows, err := db.DB.Query("SELECT "+jobCols+" FROM jobs WHERE type = ? ORDER BY id DESC", JobTypeLocalDownload)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			continue
+		}
+		if key != "" && payloadStr(j.Payload, "key") == key && payloadInt(j.Payload, "season") == season {
+			return &j, nil
+		}
+		if key == "" && localPath != "" && payloadStr(j.Payload, "localPath") == localPath {
+			return &j, nil
+		}
+	}
+	return nil, rows.Err()
+}
+
 // resetJob 复用既有任务记录，仅重置状态/进度并重新入队，不新建记录。
 func resetJob(id int64, typ string, resourceID, accountID int64, payload map[string]any, bumpRetry bool) (Job, error) {
 	if payload == nil {
@@ -186,14 +215,24 @@ func resetJob(id int64, typ string, resourceID, accountID int64, payload map[str
 	}
 	stage := "queued"
 	progress := 0.0
-	if cp := loadCheckpoint(payload); stageAtLeast(cp.Stage, StageScraping) {
+	// 本地下载重试时保留已下载进度（执行时会按磁盘实际文件重新校准），避免进度条瞬间归零。
+	keepLocalProgress := typ == JobTypeLocalDownload && oldErr == nil && old.Type == JobTypeLocalDownload
+	progressExpr, doneExpr, totalExpr := "?", "0", "0"
+	if keepLocalProgress {
+		stage = StageDownloading
+		progressExpr, doneExpr, totalExpr = "progress", "bytes_done", "bytes_total"
+	} else if cp := loadCheckpoint(payload); stageAtLeast(cp.Stage, StageScraping) {
 		stage = cp.Stage
 		progress = progressForStage(cp.Stage)
 	}
 	updateArgs := append([]any{}, args...)
-	updateArgs = append(updateArgs, stage, progress, db.ToJSON(payload), id)
+	updateArgs = append(updateArgs, stage)
+	if !keepLocalProgress {
+		updateArgs = append(updateArgs, progress)
+	}
+	updateArgs = append(updateArgs, db.ToJSON(payload), id)
 	_, err := db.DB.Exec(`UPDATE jobs SET type = ?, resource_id = `+resExpr+`, drive_account_id = `+accExpr+`,
-		status = 'queued', stage = ?, progress = ?, bytes_done = 0, bytes_total = 0,
+		status = 'queued', stage = ?, progress = `+progressExpr+`, bytes_done = `+doneExpr+`, bytes_total = `+totalExpr+`,
 		error = NULL, target_path = NULL, finished_at = NULL, updated_at = datetime('now'),
 		retry_count = `+retryExpr+`, payload_json = ? WHERE id = ?`, updateArgs...)
 	if err != nil {
@@ -212,7 +251,14 @@ func EnqueueJob(typ string, resourceID, accountID int64, payload map[string]any)
 		payload = map[string]any{}
 	}
 	// 已有同资源任务时只改状态，不新建记录；正在执行的任务直接返回。
-	existing, err := findExistingJob(resourceID)
+	// 本地下载 resourceID 恒为 0，改按 payload 中的作品 key + 季号去重。
+	var existing *Job
+	var err error
+	if resourceID > 0 {
+		existing, err = findExistingJob(resourceID)
+	} else {
+		existing, err = findExistingLocalJob(payload)
+	}
 	if err != nil {
 		return Job{}, err
 	}
@@ -325,6 +371,8 @@ func PauseJob(id int64) (Job, error) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if Q.IsRunning(id) {
+		// 撤销取消标记，避免任务在下一个阶段边界静默退出而状态滞留 running。
+		Q.Uncancel(id)
 		return Job{}, fmt.Errorf("任务仍在收尾，请稍候再试")
 	}
 	stage := j.Stage
@@ -335,10 +383,14 @@ func PauseJob(id int64) (Job, error) {
 	if j.Type != JobTypeLocalDownload {
 		msg = "任务已暂停，点击「恢复」从上次阶段继续"
 	}
-	_, err = db.DB.Exec(`UPDATE jobs SET status = 'interrupted', stage = ?, error = ?,
-		finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`, stage, msg, id)
+	// 条件更新：等待期间任务可能已完成或失败，不能把终态覆写成 interrupted。
+	res, err := db.DB.Exec(`UPDATE jobs SET status = 'interrupted', stage = ?, error = ?,
+		finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'running'`, stage, msg, id)
 	if err != nil {
 		return Job{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return GetJob(id)
 	}
 	j, err = GetJob(id)
 	if err == nil {
@@ -423,6 +475,13 @@ func (q *JobQueue) release() {
 func (q *JobQueue) Cancel(id int64) {
 	q.mu.Lock()
 	q.cancelled[id] = true
+	q.mu.Unlock()
+}
+
+// Uncancel 撤销尚未生效的取消标记，供暂停等待超时后恢复任务正常运行。
+func (q *JobQueue) Uncancel(id int64) {
+	q.mu.Lock()
+	delete(q.cancelled, id)
 	q.mu.Unlock()
 }
 
@@ -536,29 +595,43 @@ func DedupeJobs() {
 			all = append(all, j)
 		}
 	}
-	_ = rows.Close() // 先释放唯一数据库连接，再执行写入（SQLite 单连接）
+	_ = rows.Close() // 先关闭查询结果集，再执行写入（SQLite 连接池上限为 4）
 
 	type group struct {
 		keepID     int64
+		running    bool
 		maxRetries int
 	}
 	groups := map[string]*group{}
 	for _, j := range all {
-		if j.ResourceID == nil || *j.ResourceID <= 0 {
+		var key string
+		if j.ResourceID != nil && *j.ResourceID > 0 {
+			key = fmt.Sprintf("res:%d", *j.ResourceID)
+		} else if j.Type == JobTypeLocalDownload {
+			if k := payloadStr(j.Payload, "key"); k != "" {
+				key = fmt.Sprintf("local:%s:%d", k, payloadInt(j.Payload, "season"))
+			}
+		}
+		if key == "" {
 			continue
 		}
-		key := fmt.Sprintf("res:%d", *j.ResourceID)
 		g := groups[key]
 		if g == nil {
-			groups[key] = &group{keepID: j.ID, maxRetries: j.RetryCount}
+			groups[key] = &group{keepID: j.ID, running: j.Status == "running", maxRetries: j.RetryCount}
 			continue
 		}
 		if j.RetryCount > g.maxRetries {
 			g.maxRetries = j.RetryCount
 		}
+		if g.running && j.Status != "running" {
+			// 绝不能删除正在执行的任务记录
+			_, _ = db.DB.Exec("DELETE FROM jobs WHERE id = ?", j.ID)
+			continue
+		}
 		if res, err := db.DB.Exec("DELETE FROM jobs WHERE id = ?", g.keepID); err == nil {
 			if n, _ := res.RowsAffected(); n > 0 {
 				g.keepID = j.ID
+				g.running = j.Status == "running"
 			}
 		}
 	}

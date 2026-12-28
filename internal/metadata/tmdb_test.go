@@ -90,3 +90,32 @@ func TestSearchTmdbCandidatesReturnsConfirmableList(t *testing.T) {
 		t.Fatalf("手动候选应宽松返回并按相关性排序: %+v", items)
 	}
 }
+
+func TestGetTmdbSeasonReturnsEpisodeNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"season_number": 1, "name": "第一季",
+			"episodes": []map[string]any{
+				{"episode_number": 2, "name": "第二集", "air_date": "2008-01-25"},
+				{"episode_number": 1, "name": "第一集", "air_date": "2008-01-20"},
+			},
+		})
+	}))
+	defer srv.Close()
+	SetTMDBBaseURL(srv.URL)
+	defer SetTMDBBaseURL("")
+	s := db.DefaultSettings()
+	s.TMDB.APIKey = "test-key"
+	if err := db.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.SaveSettings(db.DefaultSettings()) }()
+
+	got := GetTmdbSeason(1396, 1)
+	if got == nil || got.EpisodeCount != 2 {
+		t.Fatalf("季元信息错误: %+v", got)
+	}
+	if len(got.Episodes) != 2 || got.Episodes[0].EpisodeNumber != 2 || got.Episodes[0].Name != "第二集" || got.Episodes[0].AirDate != "2008-01-25" {
+		t.Fatalf("应返回集名与首播日期: %+v", got.Episodes)
+	}
+}

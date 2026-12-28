@@ -388,15 +388,43 @@ func (a *quarkAdapter) ListFiles(dirID string, creds Credentials) ([]DriveFile, 
 	return out, nil
 }
 
+// quarkOpAttempts / quarkOpInterval 用于抑制夸克批量重命名与移动时的偶发 404 illegal text / 500 inner error。
+// 实测 70+ 文件连续归位时接口会偶发瞬时失败，线性退避重试 + 轻微节流可显著提高成功率。
+const (
+	quarkOpAttempts = 3
+	quarkOpInterval = 120 * time.Millisecond
+)
+
+func retryQuarkOp(label string, fn func() error) error {
+	var err error
+	for i := 0; i < quarkOpAttempts; i++ {
+		if i > 0 {
+			time.Sleep(time.Duration(i) * 700 * time.Millisecond)
+		}
+		err = fn()
+		if err == nil {
+			time.Sleep(quarkOpInterval)
+			return nil
+		}
+		var de *DriveError
+		if errors.As(err, &de) && quarkAuthExpired(de.Status, map[string]any{"code": de.Code, "message": de.Msg}) {
+			return err // 登录态失效已在 callRaw 中尝试续签，无需再试
+		}
+	}
+	return fmt.Errorf("%s（已尝试 %d 次）: %w", label, quarkOpAttempts, err)
+}
+
 // RenameFile 按元数据重命名夸克云端文件（POST /1/clouddrive/file/rename）。
 func (a *quarkAdapter) RenameFile(fileID, newName string, creds Credentials) error {
 	if fileID == "" || newName == "" {
 		return nil
 	}
-	_, err := a.call("POST", "/file/rename?pr=ucpro&fr=pc", nil, map[string]any{
-		"fid": fileID, "file_name": newName,
-	}, creds, "", 0)
-	return err
+	return retryQuarkOp("夸克云端重命名", func() error {
+		_, err := a.call("POST", "/file/rename?pr=ucpro&fr=pc", nil, map[string]any{
+			"fid": fileID, "file_name": newName,
+		}, creds, "", 0)
+		return err
+	})
 }
 
 // MoveFile 将云端文件移动到目标目录，并轮询同步任务确保移动生效（action_type=1 同步移动模式）。
@@ -406,17 +434,19 @@ func (a *quarkAdapter) MoveFile(fileID, targetDirID string, creds Credentials) e
 	if fileID == "" || targetDirID == "" {
 		return nil
 	}
-	data, err := a.call("POST", "/file/move?pr=ucpro&fr=pc", nil, map[string]any{
-		"filelist": []string{fileID}, "to_pdir_fid": targetDirID,
-		"action_type": 1, "exclude_fids": []string{},
-	}, creds, "", 0)
-	if err != nil {
-		return err
-	}
-	if taskID := asStr(data["task_id"]); taskID != "" {
-		return a.waitTask(taskID, creds)
-	}
-	return nil
+	return retryQuarkOp("夸克云端移动归位", func() error {
+		data, err := a.call("POST", "/file/move?pr=ucpro&fr=pc", nil, map[string]any{
+			"filelist": []string{fileID}, "to_pdir_fid": targetDirID,
+			"action_type": 1, "exclude_fids": []string{},
+		}, creds, "", 0)
+		if err != nil {
+			return err
+		}
+		if taskID := asStr(data["task_id"]); taskID != "" {
+			return a.waitTask(taskID, creds)
+		}
+		return nil
+	})
 }
 
 func (a *quarkAdapter) GetDownloadUrl(fileID string, creds Credentials, extra map[string]string) (*DownloadLink, error) {

@@ -8,6 +8,23 @@ import (
 	"panshelve/internal/drives"
 )
 
+// 分享中只有音乐/图片等非影视文件时，应给出明确可理解的诊断，而不是泛化的「没有可转存的视频或媒体文件」。
+func TestPreviewJobReportsAudioOnlyShare(t *testing.T) {
+	fake, accID, resID := setupStageTest(t)
+	fake.shareFiles = []drives.ShareFile{
+		{ID: "a1", Name: "01. Main Title.m4a", Size: 20 << 20},
+		{ID: "a2", Name: "02. Winterfell.m4a", Size: 17 << 20},
+		{ID: "img", Name: "cover.jpg", Size: 4 << 20},
+	}
+	_, err := PreviewJob(resID, accID)
+	if err == nil {
+		t.Fatal("纯音频分享不应生成影视转存预览")
+	}
+	if !strings.Contains(err.Error(), "音频") || !strings.Contains(err.Error(), ".m4a") || !strings.Contains(err.Error(), "影视视频") {
+		t.Fatalf("错误信息未说明实际文件类型: %v", err)
+	}
+}
+
 func TestPreviewJobMovieMultipleFilesAndChosenFile(t *testing.T) {
 	fake, accID, resID := setupStageTest(t)
 	fake.shareFiles = []drives.ShareFile{

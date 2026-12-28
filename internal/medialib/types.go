@@ -2,19 +2,29 @@ package medialib
 
 import "sync"
 
-// SeasonInfo 描述剧集下的一季，用于媒体库剧集两层目录（剧名 → 季）。
+// EpisodeInfo 描述一季中已收录的一集（来自网盘媒体文件，可选补充 TMDB 官方集名）。
+type EpisodeInfo struct {
+	Episode  int    `json:"episode"`
+	Name     string `json:"name"`
+	FileName string `json:"fileName"`
+	AirDate  string `json:"airDate"`
+	Size     int64  `json:"size"`
+}
+
+// SeasonInfo 描述剧集下的一季，用于媒体库剧集两层目录（剧名 → 季 → 集）。
 type SeasonInfo struct {
-	Season       int    `json:"season"`
-	FolderName   string `json:"folderName"`
-	FolderPath   string `json:"folderPath"`
-	FolderID     string `json:"folderId"`
-	Name         string `json:"name"`
-	Overview     string `json:"overview"`
-	PosterPath   string `json:"posterPath"`
-	AirDate      string `json:"airDate"`
-	EpisodeCount int    `json:"episodeCount"`
-	FileCount    int    `json:"fileCount"`
-	Size         int64  `json:"size"`
+	Season       int           `json:"season"`
+	FolderName   string        `json:"folderName"`
+	FolderPath   string        `json:"folderPath"`
+	FolderID     string        `json:"folderId"`
+	Name         string        `json:"name"`
+	Overview     string        `json:"overview"`
+	PosterPath   string        `json:"posterPath"`
+	AirDate      string        `json:"airDate"`
+	EpisodeCount int           `json:"episodeCount"`
+	FileCount    int           `json:"fileCount"`
+	Size         int64         `json:"size"`
+	Episodes     []EpisodeInfo `json:"episodes,omitempty"`
 }
 
 // MediaItem 是媒体库中的一条作品记录（电影/剧集），元数据缓存于本地 SQLite，

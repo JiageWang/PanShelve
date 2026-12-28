@@ -43,29 +43,37 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recordLoginSuccess(ip)
-	secure := r.TLS != nil || (config.C.TrustProxyHeaders && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
-	http.SetCookie(w, &http.Cookie{
-		Name: "panshelve_token", Value: token, Path: "/", HttpOnly: true, Secure: secure,
-		SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600,
-	})
-	clearLegacyAuthCookie(w)
+	setAuthCookie(w, r, token)
+	clearLegacyAuthCookie(w, r)
 	// 令牌仅写入 HttpOnly Cookie，不返回给前端脚本，降低 XSS 窃取风险。
 	writeJSON(w, 200, map[string]any{"user": user})
 }
 
-func handleLogout(w http.ResponseWriter, r *http.Request) {
+func isSecureRequest(r *http.Request) bool {
+	return r.TLS != nil || (config.C.TrustProxyHeaders && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
+}
+
+func setAuthCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: "panshelve_token", Value: "", Path: "/", HttpOnly: true,
+		Name: "panshelve_token", Value: token, Path: "/", HttpOnly: true, Secure: isSecureRequest(r),
+		SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600,
+	})
+}
+
+func handleLogout(w http.ResponseWriter, r *http.Request) {
+	auth.RevokeFromRequest(r)
+	http.SetCookie(w, &http.Cookie{
+		Name: "panshelve_token", Value: "", Path: "/", HttpOnly: true, Secure: isSecureRequest(r),
 		SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
-	clearLegacyAuthCookie(w)
+	clearLegacyAuthCookie(w, r)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // clearLegacyAuthCookie 清除改名前的 cmh_token，避免旧 Cookie 滞留浏览器。
-func clearLegacyAuthCookie(w http.ResponseWriter) {
+func clearLegacyAuthCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name: "cmh_token", Value: "", Path: "/", HttpOnly: true,
+		Name: "cmh_token", Value: "", Path: "/", HttpOnly: true, Secure: isSecureRequest(r),
 		SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
 }
@@ -79,9 +87,15 @@ func handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
 		return
 	}
-	if err := auth.ChangePassword(auth.Claims(r).UID, req.OldPassword, req.NewPassword); err != nil {
+	claims := auth.Claims(r)
+	if err := auth.ChangePassword(claims.UID, req.OldPassword, req.NewPassword); err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
+	}
+	// token_version 已自增，旧令牌立即失效；同步签发新令牌避免用户被强制登出。
+	token, err := core.SignJWTWithPolicy(claims.UID, claims.Username, claims.Role, claims.Ver+1, false)
+	if err == nil {
+		setAuthCookie(w, r, token)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -149,7 +163,8 @@ func handleNamingPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleSaveSettings(w http.ResponseWriter, r *http.Request) {
-	var s db.Settings
+	// 以当前配置为基线做合并更新：缺少字段时保留原值，避免部分 PUT 把其余配置清零。
+	s := db.GetSettings()
 	if err := readJSON(r, &s); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
 		return
@@ -170,10 +185,17 @@ func handleProxyTest(w http.ResponseWriter, r *http.Request) {
 		URL     string `json:"url"`
 		Enabled *bool  `json:"enabled"`
 	}
-	_ = readJSON(r, &req)
+	if err := readJSON(r, &req); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
+		return
+	}
 	proxyOverride := ""
 	if req.Enabled == nil || *req.Enabled {
 		if u := strings.TrimSpace(req.URL); u != "" {
+			if err := core.ValidateProxyURL(u); err != nil {
+				writeJSON(w, 400, map[string]any{"error": err.Error()})
+				return
+			}
 			proxyOverride = u
 		}
 	}

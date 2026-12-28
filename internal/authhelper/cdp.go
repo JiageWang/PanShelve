@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -242,6 +243,35 @@ func (c *cdpConn) call(method string, params any) (json.RawMessage, error) {
 	}
 }
 
+// isTrustedCDPURL 仅允许本机回环调试端口：远程 CDP 可读取浏览器全部 HttpOnly Cookie，
+// 必须默认拒绝非本机地址。
+func isTrustedCDPURL(raw string) bool {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "http", "https", "ws", "wss":
+	default:
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return true
+}
+
 // ExtractViaCDP 连接用户已开启远程调试的浏览器，读取已登录页面的 Cookie 与 localStorage（含 HttpOnly Cookie）。
 func ExtractViaCDP(t drives.DriveType, cdpURL string) (drives.Credentials, error) {
 	if cdpURL == "" {
@@ -249,6 +279,9 @@ func ExtractViaCDP(t drives.DriveType, cdpURL string) (drives.Credentials, error
 	}
 	if cdpURL == "" {
 		return nil, errors.New("未配置浏览器调试地址")
+	}
+	if !isTrustedCDPURL(cdpURL) {
+		return nil, errors.New("浏览器调试地址仅允许本机回环地址（127.0.0.1 / localhost / ::1）")
 	}
 	base := strings.TrimRight(cdpURL, "/")
 	if strings.HasPrefix(base, "ws://") || strings.HasPrefix(base, "wss://") {
@@ -326,6 +359,9 @@ func ExtractViaCDP(t drives.DriveType, cdpURL string) (drives.Credentials, error
 // ExtractBrowserCookiesViaCDP 连接浏览器中的页面级 CDP 目标，读取全部 Cookie（无需打开特定网盘标签页）。
 // 注意：Network.getAllCookies 仅在 page 目标可用，浏览器级目标会返回 -32601。
 func ExtractBrowserCookiesViaCDP(t drives.DriveType, cdpURL string) (drives.Credentials, error) {
+	if !isTrustedCDPURL(cdpURL) {
+		return nil, errors.New("浏览器调试地址仅允许本机回环地址（127.0.0.1 / localhost / ::1）")
+	}
 	base := strings.TrimRight(cdpURL, "/")
 	if strings.HasPrefix(base, "ws://") || strings.HasPrefix(base, "wss://") {
 		if idx := strings.Index(base, "/devtools/"); idx > 0 {

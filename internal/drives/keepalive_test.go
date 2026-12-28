@@ -107,6 +107,7 @@ func TestKeepAliveAccountNoSelfDeadlock(t *testing.T) {
 	if err := db.Init(); err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = db.DB.Close() }()
 	creds, err := core.EncryptCredential(`{"accessToken":"old-at","refreshToken":"old-rt","driveId":"d1"}`)
 	if err != nil {
 		t.Fatal(err)

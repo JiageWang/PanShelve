@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, FileJson, Radio, RefreshCw, Trash2, Upload, X, Zap } from 'lucide-react';
 import { del, get, post, put } from '../lib/api';
-import { Empty, Modal } from '../lib/ui';
+import { ConfirmDialog, Empty, Modal } from '../lib/ui';
 
 const SAMPLE_JSON = `[
   { "name": "115网盘资源分享频道", "id": "Lsp115" }
@@ -20,6 +20,7 @@ export default function ChannelsPage() {
   const [msgErr, setMsgErr] = useState(false);
   const [scanning, setScanning] = useState(false);
 
+  const [confirmChannel, setConfirmChannel] = useState<any>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [jsonText, setJsonText] = useState('');
   const [fileName, setFileName] = useState('');
@@ -41,10 +42,10 @@ export default function ChannelsPage() {
     finally { setScanning(false); }
   };
 
-  const removeChannel = (c: any) => {
-    if (!window.confirm(`确定删除「${c.name}」吗？将停止抓取该频道，并移除本地记录，已入库的资源不会被删除，此操作不可恢复。`)) return;
-    del(`/api/channels/${c.id}`).then(() => { notice(`已删除频道「${c.name}」`); load(); })
-      .catch((e: any) => notice(e.message || '删除失败', true));
+  const removeChannel = async (c: any) => {
+    await del(`/api/channels/${c.id}`);
+    notice(`已删除频道「${c.name}」`);
+    load();
   };
 
   const openImport = () => {
@@ -89,7 +90,7 @@ export default function ChannelsPage() {
       <div className="panel p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[15px] font-semibold">Telegram 订阅频道</h2>
+            <h2 className="text-[14px] font-semibold">Telegram 订阅频道</h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">通过粘贴 JSON 或上传 .json 文件批量导入，重复频道自动跳过</p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -112,7 +113,7 @@ export default function ChannelsPage() {
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="text-[13px] font-semibold">{c.name}</span>
+                <span className="text-[14px] font-semibold">{c.name}</span>
                 <span className="chip border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-muted)]">Telegram 频道</span>
               </div>
               <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">{c.url}</div>
@@ -126,7 +127,7 @@ export default function ChannelsPage() {
               <input type="checkbox" checked={c.enabled} onChange={e => { put(`/api/channels/${c.id}`, { enabled: e.target.checked }).then(load); }} />
               启用
             </label>
-            <button className="btn-danger h-8 w-8 p-0" title="删除频道" onClick={() => removeChannel(c)}>
+            <button className="btn-danger h-8 w-8 p-0" title="删除频道" onClick={() => setConfirmChannel(c)}>
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -137,7 +138,7 @@ export default function ChannelsPage() {
         <Modal onClose={() => setImportOpen(false)} label="批量导入 JSON 频道" className="max-w-2xl">
             <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
               <div>
-                <h3 className="text-[15px] font-semibold">批量导入 JSON 频道</h3>
+                <h3 className="text-[14px] font-semibold">批量导入 JSON 频道</h3>
                 <p className="text-xs text-[var(--text-muted)]">粘贴 JSON 或上传 .json 文件，重复频道自动跳过</p>
               </div>
               <button className="grid h-8 w-8 place-items-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]" aria-label="关闭" onClick={() => setImportOpen(false)}><X className="h-4 w-4" /></button>
@@ -201,6 +202,12 @@ export default function ChannelsPage() {
               </div>
             </div>
         </Modal>
+      )}
+      {confirmChannel && (
+        <ConfirmDialog label="删除频道" title={`删除「${confirmChannel.name}」？`}
+          message="将停止抓取该频道，并移除本地记录，已入库的资源不会被删除，此操作不可恢复。"
+          onClose={() => setConfirmChannel(null)} onConfirm={() => removeChannel(confirmChannel)}
+          onError={(e: any) => notice(e.message || '删除失败', true)} />
       )}
     </div>
   );

@@ -87,16 +87,22 @@ func VerifyPassword(password, hash string) bool {
 // JWTClaims 为无状态登录令牌声明。Ver 对应 users.token_version，
 // 修改密码后版本自增，中间件据此立即使旧令牌失效。
 type JWTClaims struct {
-	UID      int64  `json:"uid"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	Ver      int    `json:"ver"`
-	Exp      int64  `json:"exp"`
+	UID        int64  `json:"uid"`
+	Username   string `json:"username"`
+	Role       string `json:"role"`
+	Ver        int    `json:"ver"`
+	MustChange bool   `json:"mustChange,omitempty"`
+	Exp        int64  `json:"exp"`
 }
 
 // SignJWT 签发有效期 7 天的 HS256 令牌，仅写入 HttpOnly Cookie，不下发前端脚本。
 func SignJWT(uid int64, username, role string, ver int) (string, error) {
-	claims := JWTClaims{UID: uid, Username: username, Role: role, Ver: ver, Exp: time.Now().Add(7 * 24 * time.Hour).Unix()}
+	return SignJWTWithPolicy(uid, username, role, ver, false)
+}
+
+// SignJWTWithPolicy 支持标记「首次登录必须修改密码」，该令牌仅允许访问改密与登出接口。
+func SignJWTWithPolicy(uid int64, username, role string, ver int, mustChange bool) (string, error) {
+	claims := JWTClaims{UID: uid, Username: username, Role: role, Ver: ver, MustChange: mustChange, Exp: time.Now().Add(7 * 24 * time.Hour).Unix()}
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err

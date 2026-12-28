@@ -5,6 +5,7 @@ import {
   RefreshCw, Search, Star, Tv, X, Layers, HardDrive, Trash2, Square,
 } from 'lucide-react';
 import { del, DRIVE_META, formatBytes, get, post, postAbort } from '../lib/api';
+import { ConfirmDialog } from '../lib/ui';
 
 const TABS = [
   { v: 'movie', label: '电影', icon: Film },
@@ -12,6 +13,22 @@ const TABS = [
 ];
 
 const tabIcon = (v: string) => (v === 'tv' ? Tv : Film);
+
+// 按季号升序排列；无法识别季号的目录排在末尾，同季号按目录名自然顺序。
+const cmpNum = (a: number, b: number) => {
+  if (a === b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  return a - b;
+};
+const sortedSeasons = (list: any[]): any[] =>
+  [...(list || [])].sort((a, b) =>
+    cmpNum(Number(a?.season) || 0, Number(b?.season) || 0) ||
+    String(a?.folderName || '').localeCompare(String(b?.folderName || ''), 'zh-Hans-CN', { numeric: true }));
+const sortedEpisodes = (list: any[]): any[] =>
+  [...(list || [])].sort((a, b) =>
+    cmpNum(Number(a?.episode) || 0, Number(b?.episode) || 0) ||
+    String(a?.fileName || '').localeCompare(String(b?.fileName || ''), 'zh-Hans-CN', { numeric: true }));
 
 export default function MediaLibraryPage() {
   const navigate = useNavigate();
@@ -32,6 +49,7 @@ export default function MediaLibraryPage() {
   const scanAbortRef = useRef<AbortController | null>(null);
   const [msg, setMsg] = useState('');
   const [msgErr, setMsgErr] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'item' | 'season'; item: any; season?: any } | null>(null);
 
   const notice = (text: string, err = false) => { setMsg(text); setMsgErr(err); };
 
@@ -77,27 +95,24 @@ export default function MediaLibraryPage() {
   const goSeason = (key: string, season: number) => navigate('/library/' + encodeURIComponent(key) + '/' + season);
 
   const removeItem = async (it: any) => {
-    if (!window.confirm(`确定删除「${it.title}」吗？将同步删除网盘目录 ${it.folderPath || it.fileName}（共 ${it.fileCount || 1} 个文件），并移除本地记录，此操作不可恢复。`)) return;
     setMsg('');
-    try {
-      await del(`/api/medialib/${it.cacheKey}`);
-      goList();
-      await load();
-      notice(`已删除「${it.title}」及网盘中对应目录与文件`);
-    } catch (e: any) { notice(e.message || '删除失败', true); }
+    await del(`/api/medialib/${it.cacheKey}`);
+    goList();
+    await load();
+    notice(`已删除「${it.title}」及网盘中对应目录与文件`);
   };
 
   const removeSeason = async (show: any, season: any) => {
-    if (!window.confirm(`确定删除「${show.title}」的 ${season.name || season.folderName} 吗？将同步删除网盘目录 ${season.folderPath}（共 ${season.fileCount} 个文件），并移除本地记录，此操作不可恢复。`)) return;
     setMsg('');
-    try {
-      const r = await del(`/api/medialib/${show.cacheKey}?season=${season.season}`);
-      if (r.showRemoved) goList();
-      else goWork(show.cacheKey);
-      await load();
-      notice(`已删除「${show.title}」的 ${season.name || season.folderName} 及网盘对应目录`);
-    } catch (e: any) { notice(e.message || '删除失败', true); }
+    const r = await del(`/api/medialib/${show.cacheKey}?season=${season.season}`);
+    if (r.showRemoved) goList();
+    else goWork(show.cacheKey);
+    await load();
+    notice(`已删除「${show.title}」的 ${season.name || season.folderName} 及网盘对应目录`);
   };
+
+  const askRemoveItem = (it: any) => setConfirmDelete({ kind: 'item', item: it });
+  const askRemoveSeason = (show: any, season: any) => setConfirmDelete({ kind: 'season', item: show, season });
 
   const detailItem = detailKey ? allItems.find(x => x.cacheKey === detailKey) : null;
   const detailMissing = Boolean(detailKey) && !loading && !detailItem;
@@ -115,8 +130,6 @@ export default function MediaLibraryPage() {
       </button>
       <span className="h-4 w-px bg-[var(--border)]" />
       <nav aria-label="面包屑导航" className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-        <button type="button" onClick={goList} className="text-[var(--text-muted)] transition hover:text-[var(--ink)]">媒体库</button>
-        <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
         {detailItem ? (
           <button type="button" onClick={() => goWork(detailItem.cacheKey)}
             className={seasonNo ? 'truncate text-[var(--text-muted)] transition hover:text-[var(--ink)]' : 'truncate font-semibold text-[var(--ink)]'}>
@@ -189,22 +202,24 @@ export default function MediaLibraryPage() {
       )}
 
       {detailKey ? (
-        loading && !detailItem ? (
-          <div className="py-20 text-center text-sm text-[var(--text-muted)]">正在加载作品详情…</div>
-        ) : detailMissing ? (
-          <div className="panel flex flex-col items-center gap-3 p-10 text-center">
-            <Layers className="h-8 w-8 text-[var(--text-muted)]" />
-            <div className="text-sm font-semibold text-[var(--ink)]">未找到该作品</div>
-            <p className="text-xs text-[var(--text-muted)]">可能已被删除，或媒体库尚未完成扫描。</p>
-            <button className="btn-primary py-2 text-xs" onClick={goList}><ArrowLeft className="h-3.5 w-3.5" /> 返回媒体库</button>
-          </div>
-        ) : seasonNo > 0 ? (
-          <SeasonDetail show={detailItem} seasonNo={seasonNo} onGoSeason={s => goSeason(detailItem.cacheKey, s)}
-            onGoWork={() => goWork(detailItem.cacheKey)} onDeleteSeason={s => removeSeason(detailItem, s)} />
-        ) : (
-          <WorkDetail item={detailItem} onGoSeason={s => goSeason(detailItem.cacheKey, s)}
-            onDelete={() => removeItem(detailItem)} onDeleteSeason={s => removeSeason(detailItem, s)} />
-        )
+        <div key={`${detailKey}/${seasonNo}`} className="page-forward">
+          {loading && !detailItem ? (
+            <div className="py-20 text-center text-sm text-[var(--text-muted)]">正在加载作品详情…</div>
+          ) : detailMissing ? (
+            <div className="panel flex flex-col items-center gap-3 p-10 text-center">
+              <Layers className="h-8 w-8 text-[var(--text-muted)]" />
+              <div className="text-sm font-semibold text-[var(--ink)]">未找到该作品</div>
+              <p className="text-xs text-[var(--text-muted)]">可能已被删除，或媒体库尚未完成扫描。</p>
+              <button className="btn-primary py-2 text-xs" onClick={goList}><ArrowLeft className="h-3.5 w-3.5" /> 返回媒体库</button>
+            </div>
+          ) : seasonNo > 0 ? (
+            <SeasonDetail show={detailItem} seasonNo={seasonNo} onGoSeason={s => goSeason(detailItem.cacheKey, s)}
+              onGoWork={() => goWork(detailItem.cacheKey)} onDeleteSeason={s => askRemoveSeason(detailItem, s)} />
+          ) : (
+            <WorkDetail item={detailItem} onGoSeason={s => goSeason(detailItem.cacheKey, s)}
+              onDelete={() => askRemoveItem(detailItem)} onDeleteSeason={s => askRemoveSeason(detailItem, s)} />
+          )}
+        </div>
       ) : loading && allItems.length === 0 ? (
         <div className="py-20 text-center text-sm text-[var(--text-muted)]">正在加载媒体库…</div>
       ) : items.length === 0 ? (
@@ -240,8 +255,22 @@ export default function MediaLibraryPage() {
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {items.map(it => <PosterCard key={it.cacheKey} item={it}
-            onClick={() => goWork(it.cacheKey)} onDelete={() => removeItem(it)} />)}
+            onClick={() => goWork(it.cacheKey)} onDelete={() => askRemoveItem(it)} />)}
         </div>
+      )}
+      {confirmDelete && (
+        <ConfirmDialog label="删除网盘资源"
+          title={confirmDelete.kind === 'item'
+            ? `删除《${confirmDelete.item.title}》？`
+            : `删除《${confirmDelete.item.title}》的 ${confirmDelete.season.name || confirmDelete.season.folderName}？`}
+          message={confirmDelete.kind === 'item'
+            ? `将同步删除网盘目录 ${confirmDelete.item.folderPath || confirmDelete.item.fileName}（共 ${confirmDelete.item.fileCount || 1} 个文件），并移除本地记录，此操作不可恢复。`
+            : `将同步删除网盘目录 ${confirmDelete.season.folderPath}（共 ${confirmDelete.season.fileCount} 个文件），并移除本地记录，此操作不可恢复。`}
+          onClose={() => setConfirmDelete(null)}
+          onConfirm={() => confirmDelete.kind === 'item'
+            ? removeItem(confirmDelete.item)
+            : removeSeason(confirmDelete.item, confirmDelete.season)}
+          onError={(e: any) => notice(e.message || '删除失败', true)} />
       )}
     </div>
   );
@@ -253,7 +282,7 @@ function WorkDetail({ item, onGoSeason, onDelete, onDeleteSeason }: {
 }) {
   const [broken, setBroken] = useState(false);
   const drive = DRIVE_META[item.driveType];
-  const seasons: any[] = item.seasons || [];
+  const seasons: any[] = sortedSeasons(item.seasons);
   const Icon = tabIcon(item.category);
   const rows: { label: string; value: string }[] = [
     { label: '类型', value: TABS.find(t => t.v === item.category)?.label || item.category },
@@ -295,21 +324,21 @@ function WorkDetail({ item, onGoSeason, onDelete, onDeleteSeason }: {
                 <Star className="h-3 w-3 fill-[var(--brand-soft)]" /> {item.rating.toFixed(1)}
               </span>
             )}
-            {drive && <span className={`rounded-[6px] border px-1.5 py-0.5 text-[10px] font-medium ${drive.color}`}>{drive.short}</span>}
+            {drive && <span className={`rounded-[6px] border px-1.5 py-0.5 text-[11px] font-medium ${drive.color}`}>{drive.short}</span>}
           </div>
           {item.originalName && <div className="mt-1 text-xs text-[var(--text-muted)]">{item.originalName}</div>}
           {item.overview ? (
-            <p className="mt-4 max-w-3xl text-[13px] leading-relaxed text-[var(--text-secondary)]">{item.overview}</p>
+            <p className="mt-4 max-w-3xl text-[14px] leading-relaxed text-[var(--text-secondary)]">{item.overview}</p>
           ) : <p className="mt-4 text-xs text-[var(--text-muted)]">暂无 TMDB 简介，可点击「扫描并重新刮削」补齐元数据。</p>}
 
-          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-[var(--border)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
             {rows.map(r => (
-              <div key={r.label} className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
-                <div className="text-[11px] font-medium text-[var(--text-muted)]">{r.label}</div>
-                <div className="mt-0.5 break-all text-xs text-[var(--ink)]">{r.value}</div>
+              <div key={r.label} className="flex min-w-0 items-baseline gap-2 text-[12px]">
+                <dt className="w-12 shrink-0 text-[var(--text-muted)]">{r.label}</dt>
+                <dd className="min-w-0 break-all text-[var(--ink)]">{r.value}</dd>
               </div>
             ))}
-          </div>
+          </dl>
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
             <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--text-muted)]">
@@ -331,7 +360,7 @@ function WorkDetail({ item, onGoSeason, onDelete, onDeleteSeason }: {
         <div className="panel p-4">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-[var(--ink)]">季目录</h2>
-            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季 · 点击任一季进入详情</span>
+            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季 · 按季号升序 · 点击任一季查看所有集</span>
           </div>
           {seasons.length === 0 ? (
             <div className="py-8 text-center text-xs text-[var(--text-muted)]">未发现 Season XX 季目录，请检查网盘目录结构后重新扫描</div>
@@ -377,9 +406,10 @@ function SeasonDetail({ show, seasonNo, onGoSeason, onGoWork, onDeleteSeason }: 
   show: any; seasonNo: number; onGoSeason: (season: number) => void;
   onGoWork: () => void; onDeleteSeason: (s: any) => void;
 }) {
-  const seasons: any[] = show.seasons || [];
+  const seasons: any[] = sortedSeasons(show.seasons);
   const idx = seasons.findIndex((s: any) => Number(s.season) === seasonNo);
   const season = idx >= 0 ? seasons[idx] : null;
+  const episodes: any[] = season ? sortedEpisodes(season.episodes) : [];
   const prev = idx > 0 ? seasons[idx - 1] : null;
   const next = idx >= 0 && idx < seasons.length - 1 ? seasons[idx + 1] : null;
   const [broken, setBroken] = useState(false);
@@ -418,22 +448,20 @@ function SeasonDetail({ show, seasonNo, onGoSeason, onGoWork, onDeleteSeason }: 
             <h1 className="text-xl font-bold tracking-[-0.02em] text-[var(--ink)]">{season.name || season.folderName}</h1>
           </div>
           <div className="mt-1 text-xs text-[var(--text-muted)]">《{show.title}》{show.year ? ` (${show.year})` : ''} · 共 {seasons.length} 季</div>
-          {show.overview && <p className="mt-4 max-w-3xl text-[13px] leading-relaxed text-[var(--text-secondary)]">{show.overview}</p>}
+          {show.overview && <p className="mt-4 max-w-3xl text-[14px] leading-relaxed text-[var(--text-secondary)]">{show.overview}</p>}
 
-          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">季目录</div>
-              <div className="mt-0.5 break-all text-xs text-[var(--ink)]">{season.folderPath || season.folderName}</div>
-            </div>
-            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">文件</div>
-              <div className="mt-0.5 text-xs text-[var(--ink)]">{season.fileCount} 个 · {formatBytes(season.size)}</div>
-            </div>
-            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">TMDB 集数</div>
-              <div className="mt-0.5 text-xs text-[var(--ink)]">{season.episodeCount > 0 ? `${season.episodeCount} 集` : '—'}</div>
-            </div>
-          </div>
+          <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-[var(--border)] pt-4 sm:grid-cols-3">
+            {[
+              ['季目录', season.folderPath || season.folderName],
+              ['文件', `${season.fileCount} 个 · ${formatBytes(season.size)}`],
+              ['TMDB 集数', season.episodeCount > 0 ? `${season.episodeCount} 集` : '—'],
+            ].map(([label, value]) => (
+              <div key={label} className="flex min-w-0 items-baseline gap-2 text-[12px]">
+                <dt className="w-16 shrink-0 text-[var(--text-muted)]">{label}</dt>
+                <dd className="min-w-0 break-all text-[var(--ink)]">{value}</dd>
+              </div>
+            ))}
+          </dl>
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
             <div className="flex flex-wrap items-center gap-2">
@@ -461,16 +489,55 @@ function SeasonDetail({ show, seasonNo, onGoSeason, onGoWork, onDeleteSeason }: 
       <div className="panel p-4">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-[var(--ink)]">全部季</h2>
-          <button className="link-more" onClick={onGoWork}>查看作品详情 <ChevronRight className="h-3 w-3" /></button>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季 · 按季号升序</span>
+            <button className="link-more" onClick={onGoWork}>查看作品详情 <ChevronRight className="h-3 w-3" /></button>
+          </div>
         </div>
         <div className="segment flex-wrap">
           {seasons.map((s: any) => (
             <button key={s.folderName} type="button" onClick={() => onGoSeason(s.season)}
               data-active={Number(s.season) === seasonNo} className="segment-item">
-              S{String(s.season).padStart(2, '0')}
+              {Number(s.season) > 0 ? `S${String(s.season).padStart(2, '0')}` : (s.folderName || '未分季')}
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="panel p-4">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[var(--ink)]">本季剧集</h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            共 {episodes.length} 集
+            {season.episodeCount > 0 ? ` · TMDB ${season.episodeCount} 集` : ''}
+            {season.episodeCount > 0 && episodes.length < season.episodeCount ? `（网盘已收录 ${episodes.length} 集）` : ''}
+          </span>
+        </div>
+        {episodes.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+            尚未记录分集清单，请点击媒体库「扫描并重新刮削」补齐。
+          </div>
+        ) : (
+          <ol className="divide-y divide-[var(--border)] overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)]">
+            {episodes.map((ep: any, i: number) => (
+              <li key={`${ep.fileName}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-[12px]">
+                <span className="chip shrink-0 border border-[var(--brand)]/25 bg-[var(--brand)]/10 font-semibold tabular-nums text-[var(--brand-soft)]">
+                  {Number(ep.episode) > 0 ? `E${String(ep.episode).padStart(2, '0')}` : '—'}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-medium text-[var(--ink)]" title={ep.name || ep.fileName}>
+                  {ep.name || ep.fileName}
+                </span>
+                {ep.name && (
+                  <span className="max-w-[42%] truncate text-[11px] text-[var(--text-muted)]" title={ep.fileName}>
+                    {ep.fileName}
+                  </span>
+                )}
+                {ep.airDate && <span className="shrink-0 text-[11px] text-[var(--text-muted)]">{ep.airDate}</span>}
+                {ep.size > 0 && <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">{formatBytes(ep.size)}</span>}
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </div>
   );
@@ -506,7 +573,7 @@ function PosterCard({ item, onClick, onDelete }: { item: any; onClick: () => voi
           </div>
         )}
         {/* 网盘角标 */}
-        {drive && <span className={`absolute left-2 top-2 rounded-[6px] border px-1.5 py-0.5 text-[10px] font-medium ${drive.color}`}>{drive.short}</span>}
+        {drive && <span className={`absolute left-2 top-2 rounded-[6px] border px-1.5 py-0.5 text-[11px] font-medium ${drive.color}`}>{drive.short}</span>}
         {/* 悬浮简介 */}
         {item.overview && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 hidden translate-y-full bg-gradient-to-t from-[var(--ink)]/85 via-[var(--ink)]/70 to-transparent p-3 pt-8 text-[11px] leading-relaxed text-white transition-transform duration-150 group-hover:translate-y-0 line-clamp-4 sm:block">
@@ -585,7 +652,7 @@ function SaveLocalButton({ cacheKey, season = 0, compact = false }: {
         {busy ? '创建任务...' : '保存到本地'}
       </button>
       {!compact && preview && !preview.mapped && (
-        <span id={hintId} className="max-w-[260px] truncate text-[11px] text-[var(--text-muted)]" title={hint}>{hint}</span>
+        <span id={hintId} className="max-w-[280px] text-[11px] leading-relaxed text-[var(--text-secondary)]">{hint}</span>
       )}
       {!compact && err && (
         <span className="flex max-w-[280px] items-start gap-1 text-[11px] text-[var(--danger)]">

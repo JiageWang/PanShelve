@@ -79,7 +79,7 @@ func discoverCDPURLs() []string {
 	seen := map[string]bool{}
 	add := func(u string) {
 		u = strings.TrimRight(strings.TrimSpace(u), "/")
-		if u != "" && !seen[u] {
+		if u != "" && isTrustedCDPURL(u) && !seen[u] {
 			seen[u] = true
 			out = append(out, u)
 		}

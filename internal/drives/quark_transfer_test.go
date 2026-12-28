@@ -169,3 +169,50 @@ func TestQuarkRenameAndMove(t *testing.T) {
 		t.Fatalf("current_dir_fid 与 filelist 不能同时传值: %+v", moveBody)
 	}
 }
+
+// TestQuarkRenameAndMoveRetryTransientErrors 复现线上 404 illegal text / 500 inner error 瞬时失败。
+func TestQuarkRenameAndMoveRetryTransientErrors(t *testing.T) {
+	renameCalls, moveCalls := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/file/rename":
+			renameCalls++
+			if renameCalls == 1 {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"code":404,"message":"illegal text"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		case "/file/move":
+			moveCalls++
+			if moveCalls == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":500,"message":"inner error, requestId test"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		default:
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		}
+	}))
+	defer srv.Close()
+
+	old := quarkAPI
+	quarkAPI = srv.URL
+	defer func() { quarkAPI = old }()
+
+	a := &quarkAdapter{}
+	creds := Credentials{"cookie": "__pus=p; __puus=u"}
+	if err := a.RenameFile("fid1", "权力的游戏.2160p.S08E04.mkv", creds); err != nil {
+		t.Fatalf("瞬时 404 后重命名应重试成功: %v", err)
+	}
+	if renameCalls < 2 {
+		t.Fatalf("重命名未重试: calls=%d", renameCalls)
+	}
+	if err := a.MoveFile("fid1", "dirSeason08", creds); err != nil {
+		t.Fatalf("瞬时 500 后移动应重试成功: %v", err)
+	}
+	if moveCalls < 2 {
+		t.Fatalf("移动未重试: calls=%d", moveCalls)
+	}
+}

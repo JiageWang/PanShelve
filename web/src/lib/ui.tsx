@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 let scrollLockCount = 0;
@@ -13,9 +13,11 @@ function unlockScroll() {
   if (--scrollLockCount === 0) document.body.style.overflow = prevOverflow;
 }
 
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
 /**
  * 统一弹层：挂载到 document.body，彻底避免任何祖先 transform / backdrop-filter
- * 影响 position:fixed 的视口定位；附带 Esc 关闭、背景滚动锁定与语义角色。
+ * 影响 position:fixed 的视口定位；附带焦点陷阱、焦点还原、Esc 关闭与滚动锁定。
  */
 export function Modal({ onClose, label, className = '', children }: {
   onClose: () => void;
@@ -25,26 +27,48 @@ export function Modal({ onClose, label, className = '', children }: {
 }) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    window.setTimeout(() => onCloseRef.current(), 140);
+  }, []);
 
   useEffect(() => {
     lockScroll();
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const dialog = dialogRef.current;
+    const focusable = () => dialog
+      ? Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => el.getClientRects().length > 0)
+      : [];
+    (focusable()[0] || dialog)?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onCloseRef.current();
+      if (e.key === 'Escape') { e.preventDefault(); requestClose(); return; }
+      if (e.key === 'Tab') {
+        const items = focusable();
+        if (items.length === 0) { e.preventDefault(); return; }
+        const first = items[0], last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       unlockScroll();
       window.removeEventListener('keydown', onKey);
+      prevFocus?.focus?.();
     };
-  }, []);
+  }, [requestClose]);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center modal-scrim scrim-enter p-4" onMouseDown={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={label}
-        className={`panel modal-enter relative flex max-h-[88vh] w-full flex-col overflow-hidden shadow-[var(--shadow-3)] ${className}`}
+    <div className={`fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4 ${closing ? 'scrim-exit' : 'scrim-enter'}`}
+      onMouseDown={requestClose}>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label}
+        className={`panel relative flex max-h-[88vh] w-full flex-col overflow-hidden shadow-[var(--shadow-3)] outline-none ${closing ? 'modal-exit' : 'modal-enter'} ${className}`}
         onMouseDown={e => e.stopPropagation()}>
         {children}
       </div>
@@ -53,11 +77,44 @@ export function Modal({ onClose, label, className = '', children }: {
   );
 }
 
+/** 统一二次确认弹窗，替代风格割裂的原生 window.confirm */
+export function ConfirmDialog({ label, title, message, confirmText = '确认删除', danger = true, onConfirm, onError, onClose }: {
+  label?: string; title: string; message: string; confirmText?: string; danger?: boolean;
+  onConfirm: () => void | Promise<void>; onError?: (e: any) => void; onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await onConfirm();
+      onClose();
+    } catch (e) {
+      onError?.(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal onClose={onClose} label={label || title} className="max-w-md">
+      <div className="p-5">
+        <h3 className="text-[16px] font-semibold text-[var(--ink)]">{title}</h3>
+        <p className="mt-2 text-[12px] leading-relaxed text-[var(--text-secondary)]">{message}</p>
+      </div>
+      <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+        <button type="button" className="btn-ghost h-8 py-0 text-xs" onClick={onClose} disabled={busy}>取消</button>
+        <button type="button" className={`${danger ? 'btn-danger' : 'btn-primary'} h-8 py-0 text-xs`} onClick={submit} disabled={busy}>
+          {busy ? '处理中...' : confirmText}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function Empty({ text }: { text: string }) {
   return (
     <div className="flex min-h-[132px] flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-6 py-8 text-center">
       <span className="h-1.5 w-1.5 rounded-full bg-[var(--border-strong)]" />
-      <span className="text-[13px] text-[var(--text-muted)]">{text}</span>
+      <span className="text-[14px] text-[var(--text-muted)]">{text}</span>
     </div>
   );
 }

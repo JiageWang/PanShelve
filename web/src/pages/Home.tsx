@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight, ChevronRight, Cloud, Film, FolderOpen, ListChecks,
-  Radio, Search, Tv, Zap,
+  Radio, Tv, Zap,
 } from 'lucide-react';
 import { get } from '../lib/api';
 
@@ -78,7 +78,7 @@ export default function HomePage() {
       {/* 问候与快捷入口 */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-[25px] font-bold tracking-[-0.035em] text-[var(--ink)]">
+          <h1 className="text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">
             {greeting()}，管理员
           </h1>
           <div className="mt-2.5 flex items-center gap-1">
@@ -92,33 +92,23 @@ export default function HomePage() {
             ))}
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <button type="button" onClick={() => navigate('/search')}
-            className="btn-ghost h-8 px-2.5 text-[11px]">
-            <Search className="h-3 w-3" /> 搜索
-          </button>
-          <button type="button" onClick={() => navigate('/library')}
-            className="btn-ghost h-8 px-2.5 text-[11px]">
-            <FolderOpen className="h-3 w-3" /> 媒体库
-          </button>
-        </div>
       </div>
 
       {/* Bento 概览：左大图跨两行 + 右侧统计卡 */}
       <div className="enter-2 mt-5 grid gap-3 sm:grid-cols-3">
         {/* 主打作品横幅 */}
-        <button type="button" onClick={() => navigate('/library')}
+        <button type="button" onClick={() => navigate(hero ? '/library/' + encodeURIComponent(hero.cacheKey) : '/library')}
           className="panel group relative flex min-h-[260px] flex-col justify-end overflow-hidden p-4 text-left sm:row-span-2">
           {hero ? (
             <Poster key={hero.cacheKey} cacheKey={hero.cacheKey} title={hero.title}
               className="absolute inset-0 h-full w-full object-cover opacity-95 transition duration-300 group-hover:scale-[1.03]" />
           ) : null}
           <div className="absolute inset-0 bg-gradient-to-t from-[var(--ink)]/80 via-[var(--ink)]/20 to-[var(--ink)]/10" />
-          <span className="absolute left-3 top-3 rounded-[6px] bg-[var(--ink)]/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+          <span className="absolute left-3 top-3 rounded-[6px] bg-[var(--ink)]/55 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
             媒体库精选
           </span>
           <div className="relative z-10">
-            <div className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-white drop-shadow">
+            <div className="text-[20px] font-bold leading-tight tracking-[-0.03em] text-white drop-shadow">
               {hero?.title || '开始你的影音架'}
             </div>
             <div className="mt-1 text-[11px] text-white/80">
@@ -129,7 +119,7 @@ export default function HomePage() {
 
         {/* 任务状态 */}
         <Card title="任务队列" icon={ListChecks} to="/jobs" className="sm:col-start-2">
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border)] rounded-[8px] bg-[var(--surface-subtle)]">
             <Stat num={jobFailed} label="失败" alert={jobFailed > 0} />
             <Stat num={jobRunning} label="进行中" />
             <Stat num={jobQueued} label="排队" />
@@ -138,7 +128,7 @@ export default function HomePage() {
 
         {/* 媒体库 */}
         <Card title="媒体库" icon={FolderOpen} to="/library" className="sm:col-start-3 sm:row-start-1">
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border)] rounded-[8px] bg-[var(--surface-subtle)]">
             <Stat num={media.filter(m => m.category === 'movie').length} label="电影" />
             <Stat num={media.filter(m => m.category === 'tv').length} label="剧集" />
             <Stat num={media.length} label="总计" />
@@ -177,12 +167,12 @@ export default function HomePage() {
       <Section title="本周新增" desc={`共收录 ${resources.length} 条资源 · 已归位 ${media.length} 部作品`} to="/library" icon={ArrowRight} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {filtered.slice(0, 4).map(item => (
-          <button key={item.cacheKey} type="button" onClick={() => navigate('/library')}
+          <button key={item.cacheKey} type="button" onClick={() => navigate('/library/' + encodeURIComponent(item.cacheKey))}
             className="panel group overflow-hidden text-left transition hover:border-[var(--border-strong)]">
             <div className="relative aspect-[16/10] overflow-hidden bg-[var(--surface-hover)]">
               <Poster cacheKey={item.cacheKey} title={item.title}
                 className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]" />
-              <div className="absolute left-2 top-2 rounded-[6px] bg-[var(--ink)]/55 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+              <div className="absolute left-2 top-2 rounded-[6px] bg-[var(--ink)]/55 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
                 {item.category === 'tv' ? '剧集' : '电影'}
               </div>
             </div>
@@ -249,25 +239,21 @@ function Card({ title, icon: Icon, to, children, className = '' }: {
 }) {
   const navigate = useNavigate();
   return (
-    <div className={`panel flex flex-col justify-between p-3.5 ${className}`}>
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-          <Icon className="h-3.5 w-3.5" strokeWidth={1.8} /> {title}
-        </span>
-        <button type="button" onClick={() => navigate(to)} className="link-more" aria-label={`查看${title}`}>
-          查看全部 <ChevronRight className="h-3 w-3" />
-        </button>
-      </div>
+    <button type="button" onClick={() => navigate(to)} aria-label={`查看${title}`}
+      className={`panel flex flex-col justify-between p-3.5 text-left transition duration-150 hover:border-[var(--border-strong)] ${className}`}>
+      <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+        <Icon className="h-3.5 w-3.5" strokeWidth={1.8} /> {title}
+      </span>
       <div className="mt-3">{children}</div>
-    </div>
+    </button>
   );
 }
 
 function Stat({ num, label, alert = false }: { num: number; label: string; alert?: boolean }) {
   return (
-    <div className="rounded-[8px] bg-[var(--surface-subtle)] px-2 py-2 text-center">
-      <div className={`text-[22px] font-bold leading-none tracking-[-0.04em] ${alert ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>{num}</div>
-      <div className="mt-1.5 text-[10px] text-[var(--text-muted)]">{label}</div>
+    <div className="px-2 py-1 text-center">
+      <div className={`text-[20px] font-bold leading-none tracking-[-0.04em] ${alert ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>{num}</div>
+      <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">{label}</div>
     </div>
   );
 }
@@ -278,7 +264,7 @@ function Section({ title, desc, to, icon }: { title: string; desc?: string; to: 
   return (
     <div className="mt-7 mb-3 flex items-end justify-between gap-3">
       <div>
-        <h2 className="text-[15px] font-bold tracking-[-0.02em] text-[var(--ink)]">{title}</h2>
+        <h2 className="text-[14px] font-bold tracking-[-0.02em] text-[var(--ink)]">{title}</h2>
         {desc && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{desc}</p>}
       </div>
       <button type="button" onClick={() => navigate(to)} className="link-more shrink-0">

@@ -368,7 +368,11 @@ func ExecuteJob(j Job) error {
 	if cp.OrgInput != nil && cp.OrgInput.TmdbOK {
 		if org, ok := adapter.(remoteOrganizerAdapter); ok {
 			var folderID string
-			cloudPath, folderID = organizeRemoteFileWithSidecar(org, account, folders, cp.RemoteFile, *cp.OrgInput)
+			var oerr error
+			cloudPath, folderID, oerr = organizeRemoteFileWithResult(org, account, folders, cp.RemoteFile, *cp.OrgInput)
+			if oerr != nil {
+				return fmt.Errorf("云端重命名归位失败（文件已转存到 temp，点击「恢复任务」重试）: %w", oerr)
+			}
 			organized = folderID != "" && !strings.Contains(cloudPath, "/"+drives.FolderTemp+"/")
 			// 转存归位后把刮削到的元数据一并写入对应文件夹，媒体库展示时优先读取该文件。
 			if organized {
@@ -616,19 +620,30 @@ func organizeRemoteFile(org remoteOrganizerAdapter, account *drives.Account, fol
 // organizeRemoteFileWithSidecar 在 organizeRemoteFile 基础上额外返回归位后的网盘目录 ID，
 // 供转存流程把元数据 sidecar 写入媒体同目录。
 func organizeRemoteFileWithSidecar(org remoteOrganizerAdapter, account *drives.Account, folders drives.HubFolders, remote *drives.DriveFile, in metadata.OrganizeInput) (string, string) {
+	cloudPath, folderID, err := organizeRemoteFileWithResult(org, account, folders, remote, in)
+	if err != nil {
+		core.LogWarn("Pipeline", fmt.Sprintf("云端重命名归位失败（文件保留在 temp，可在任务列表点击「恢复任务」重试）: %v", err))
+	}
+	return cloudPath, folderID
+}
+
+// organizeRemoteFileWithResult 执行重命名与归位，并把失败原因返回给调用方：
+// 重命名失败时绝不移动文件，避免以原始文件名污染最终季目录；
+// 若目标目录已有同体积但名称未规范的文件（历史重命名失败残留），就地补重命名完成自愈。
+func organizeRemoteFileWithResult(org remoteOrganizerAdapter, account *drives.Account, folders drives.HubFolders, remote *drives.DriveFile, in metadata.OrganizeInput) (string, string, error) {
 	tempPath := drives.TempPathFor(folders)
 	cloudPath := func(name string) string {
 		return drives.Label(account.Type) + "/" + tempPath + "/" + name
 	}
 	if !in.TmdbOK {
-		return cloudPath(remote.Name), ""
+		return cloudPath(remote.Name), "", nil
 	}
 	dirs, newName, err := metadata.BuildRemotePath(in)
 	if err != nil || newName == "" {
 		if err != nil {
 			core.LogWarn("Pipeline", fmt.Sprintf("命名模板渲染失败（保留在 temp）: %v", err))
 		}
-		return cloudPath(remote.Name), ""
+		return cloudPath(remote.Name), "", nil
 	}
 	// 1) 在对应分类根目录下按 Jellyfin 规范逐级创建作品/季文件夹
 	parent := folders.FolderForMedia(string(in.MediaType))
@@ -647,8 +662,7 @@ func organizeRemoteFileWithSidecar(org remoteOrganizerAdapter, account *drives.A
 			next, err = drives.EnsureFolderIn(account.Type, seg, parent, account.Credentials)
 		}
 		if err != nil {
-			core.LogWarn("Pipeline", fmt.Sprintf("创建网盘归位目录 %s 失败: %v", seg, err))
-			return cloudPath(remote.Name), ""
+			return cloudPath(remote.Name), "", fmt.Errorf("创建网盘归位目录 %s 失败: %w", seg, err)
 		}
 		parent = next
 	}
@@ -656,34 +670,89 @@ func organizeRemoteFileWithSidecar(org remoteOrganizerAdapter, account *drives.A
 	rel := strings.Join(append(append([]string{}, dirs...), newName), "/")
 	finalPath := drives.Label(account.Type) + "/" + categoryDir + "/" + rel
 
-	// 断点恢复幂等：若目标目录已存在同名/同大小文件，说明重命名与移动已完成，直接返回最终路径。
+	// 断点恢复幂等 + 历史残留自愈：检查目标目录
 	if files, err := org.ListFiles(parent, account.Credentials); err == nil {
 		for i := range files {
 			if files[i].IsDir {
 				continue
 			}
-			if strings.EqualFold(files[i].Name, newName) || (remote.Size > 0 && files[i].Size == remote.Size) {
+			if strings.EqualFold(files[i].Name, newName) {
 				core.LogInfo("Pipeline", "目标文件已归位（断点恢复跳过重复移动）", map[string]any{"fid": files[i].ID, "path": finalPath})
-				return finalPath, parent
+				return finalPath, parent, nil
+			}
+		}
+		// 历史重命名失败会把原名文件直接移动到季目录，这里按同体积 + 同扩展名就地补重命名
+		for i := range files {
+			if files[i].IsDir || !strings.EqualFold(filepath.Ext(files[i].Name), filepath.Ext(newName)) {
+				continue
+			}
+			if remote.Size > 0 && files[i].Size == remote.Size {
+				if err := org.RenameFile(files[i].ID, newName, account.Credentials); err != nil {
+					return cloudPath(remote.Name), "", fmt.Errorf("修复已归位文件名称失败: %w", err)
+				}
+				core.LogInfo("Pipeline", "已修复历史未规范命名的已归位文件", map[string]any{"fid": files[i].ID, "name": newName})
+				return finalPath, parent, nil
 			}
 		}
 	}
 
-	// 2) 在 temp 目录内按模板文件名重命名
+	// 2) 在 temp 目录内按模板文件名重命名；若 temp 已有同名同体积的规范命名文件（重复转存/历史残留），
+	// 直接归位那份，避免夸克持续返回 HTTP 400 "file is doloading[存在同名文件]" 导致永远重试失败。
+	if adopted, aerr := adoptTempNameConflict(org, account, folders, newName, remote.Size, parent, finalPath, remote.ID); adopted {
+		return finalPath, parent, nil
+	} else if aerr != nil {
+		return cloudPath(remote.Name), "", fmt.Errorf("网盘文件移动归位失败: %w", aerr)
+	}
 	if !strings.EqualFold(newName, remote.Name) {
 		if err := org.RenameFile(remote.ID, newName, account.Credentials); err != nil {
-			core.LogWarn("Pipeline", fmt.Sprintf("网盘文件重命名失败（不影响转存完成）: %v", err))
-		} else {
-			remote.Name = newName
+			// 异步落盘可能在列举后才出现同名文件，再检查一次并直接归位已规范命名的那份
+			if adopted, aerr := adoptTempNameConflict(org, account, folders, newName, remote.Size, parent, finalPath, remote.ID); adopted {
+				return finalPath, parent, nil
+			} else if aerr != nil {
+				return cloudPath(remote.Name), "", fmt.Errorf("网盘文件移动归位失败: %w", aerr)
+			}
+			return cloudPath(remote.Name), "", fmt.Errorf("网盘文件重命名失败: %w", err)
 		}
+		remote.Name = newName
 	}
 	// 3) 从 temp 移动到最终目录（模板无目录段时移动到分类根目录）
 	if err := org.MoveFile(remote.ID, parent, account.Credentials); err != nil {
-		core.LogWarn("Pipeline", fmt.Sprintf("网盘文件移动归位失败（不影响转存完成）: %v", err))
-		return cloudPath(remote.Name), ""
+		return cloudPath(remote.Name), "", fmt.Errorf("网盘文件移动归位失败: %w", err)
 	}
 	core.LogInfo("Pipeline", "云端文件已按命名模板重命名归位", map[string]any{"fid": remote.ID, "name": remote.Name, "dir": categoryDir + "/" + strings.Join(dirs, "/")})
-	return finalPath, parent
+	return finalPath, parent, nil
+}
+
+// adoptTempNameConflict 检查 temp 中是否已存在与目标命名完全一致且体积相同的文件。
+// 重复转存或上次中断恢复会在共享 temp 目录留下同一作品的多个副本；夸克对同目录同名文件
+// 重命名会返回 HTTP 400 "file is doloading[存在同名文件]"，此时直接归位已规范命名的那份即可。
+// 返回 (true, nil) 表示已归位，(false, err) 表示移动失败，其余情况为 (false, nil)。
+func adoptTempNameConflict(org remoteOrganizerAdapter, account *drives.Account, folders drives.HubFolders,
+	newName string, size int64, parent, finalPath, duplicateID string) (bool, error) {
+	if folders.Temp == "" || parent == "" {
+		return false, nil
+	}
+	files, err := org.ListFiles(folders.Temp, account.Credentials)
+	if err != nil {
+		return false, nil
+	}
+	for i := range files {
+		f := files[i]
+		if f.IsDir || !strings.EqualFold(f.Name, newName) {
+			continue
+		}
+		if size > 0 && f.Size > 0 && f.Size != size {
+			continue
+		}
+		if err := org.MoveFile(f.ID, parent, account.Credentials); err != nil {
+			return false, err
+		}
+		core.LogInfo("Pipeline", "temp 目录已存在同名同体积文件，直接归位已规范命名的文件（多余副本保留在 temp）", map[string]any{
+			"fid": f.ID, "name": f.Name, "dir": finalPath, "duplicate": duplicateID,
+		})
+		return true, nil
+	}
+	return false, nil
 }
 
 func nullInt64(p *int64) any {
@@ -779,15 +848,28 @@ func TrySelfHeal(failed Job) {
 	}
 	keyword := payloadStr(failed.Payload, "query")
 	mediaType := models.MediaType(payloadStr(failed.Payload, "mediaType"))
-	if keyword == "" && failed.ResourceID != nil {
+	originTitle := keyword
+	originYear := 0
+	if failed.ResourceID != nil {
 		if r, err := sources.GetResource(*failed.ResourceID); err == nil {
-			keyword = r.Title
-			mediaType = r.MediaType
+			if keyword == "" {
+				keyword = r.Title
+			}
+			if r.Title != "" {
+				originTitle = r.Title
+			}
+			originYear = r.Year
+			if mediaType == "" {
+				mediaType = r.MediaType
+			}
 		}
 	}
 	keyword = sources.NormalizeSearchKeyword(keyword)
 	if keyword == "" {
 		return
+	}
+	if originTitle == "" {
+		originTitle = keyword
 	}
 	items, err := sources.SearchResources(sources.SearchParams{
 		Keyword: keyword, MediaType: mediaType, Online: true, Limit: 30,
@@ -796,29 +878,48 @@ func TrySelfHeal(failed Job) {
 		core.LogWarn("SelfHeal", "重选资源搜索失败: "+err.Error())
 		return
 	}
-	var candidate *sources.Resource
+	// 必须与原作品同类型、标题高度相关且年份接近，绝不静默切换成别的作品。
+	var candidate *models.Resource
+	bestRel := 0.0
 	for i := range items {
 		if failed.ResourceID != nil && items[i].ID == *failed.ResourceID {
 			continue
 		}
-		candidate = &items[i]
-		break
+		if mediaType != "" && items[i].MediaType != mediaType {
+			continue
+		}
+		rel := matching.TitleRelevance(originTitle, items[i].RawTitle)
+		if rel < 0.75 {
+			continue
+		}
+		if originYear > 0 && items[i].Year > 0 && (items[i].Year-originYear > 1 || originYear-items[i].Year > 1) {
+			continue
+		}
+		if candidate == nil || rel > bestRel || (rel == bestRel && items[i].Score > candidate.Score) {
+			candidate = &items[i]
+			bestRel = rel
+		}
 	}
 	if candidate == nil {
-		core.LogWarn("SelfHeal", "未找到可用替代资源", map[string]any{"keyword": keyword})
+		core.LogWarn("SelfHeal", "未找到与原作品匹配的替代资源，跳过自动切换", map[string]any{"keyword": keyword, "originTitle": originTitle})
 		return
 	}
 	// 自愈不新建任务：复用原记录，仅切换替代资源与状态并累计失败次数，
-	// 保证「一个任务始终一条记录」，失败达到 maxJobRetries 次后自动终止。
+	// 保证「一个任务始终一条记录」，保留用户手动标题、TMDB ID 与选集等字段。
 	payload := map[string]any{
 		"query": keyword, "mediaType": string(mediaType), "autoHealedFrom": failed.ID,
 		"healDepth": depth + 1,
+	}
+	for _, k := range []string{"title", "tmdbId", "season", "episode", "preview", "selectedFiles", "localRoot", "localPath", "accountId"} {
+		if v, ok := failed.Payload[k]; ok {
+			payload[k] = v
+		}
 	}
 	if _, err := resetJob(failed.ID, failed.Type, candidate.ID, nullInt64Ptr(failed.DriveAccountID), payload, true); err != nil {
 		core.LogError("SelfHeal", "自动切换替代资源失败: "+err.Error())
 		return
 	}
-	core.LogInfo("SelfHeal", "已自动切换替代资源并重试原任务", map[string]any{"jobId": failed.ID, "resource": candidate.RawTitle})
+	core.LogInfo("SelfHeal", "已自动切换替代资源并重试原任务", map[string]any{"jobId": failed.ID, "resource": candidate.RawTitle, "relevance": bestRel})
 }
 
 func nullInt64Ptr(p *int64) int64 {

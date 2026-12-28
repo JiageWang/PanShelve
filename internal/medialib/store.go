@@ -24,6 +24,7 @@ func scanItem(row interface{ Scan(...any) error }) (MediaItem, error) {
 	it.Scraped = scraped != 0
 	if seasonsRaw != "" {
 		_ = json.Unmarshal([]byte(seasonsRaw), &it.Seasons)
+		it.Seasons = sortSeasons(it.Seasons)
 	}
 	return it, err
 }

@@ -190,6 +190,9 @@ func CreateAccount(name string, t DriveType, creds Credentials, extra map[string
 	if name == "" {
 		return Account{}, errors.New("账号名称不能为空")
 	}
+	if existing, err := FindAccountByType(t); err == nil && existing != nil {
+		return Account{}, fmt.Errorf("%s 已登录账号「%s」，每种网盘仅允许一个账号；请删除已有账号或重新授权覆盖凭据", Label(t), existing.Name)
+	}
 	enc, err := core.EncryptCredential(db.ToJSON(creds))
 	if err != nil {
 		return Account{}, err

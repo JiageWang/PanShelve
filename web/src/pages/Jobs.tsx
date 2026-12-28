@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { del, formatBytes, get, post } from '../lib/api';
-import { Empty, stageLabel, StatusBadge } from '../lib/ui';
+import { ConfirmDialog, Empty, stageLabel, StatusBadge } from '../lib/ui';
 
 const ACTIVE = ['queued', 'running', 'interrupted'];
 
@@ -32,6 +32,7 @@ export default function JobsPage({ tick }: { tick: number }) {
   const [msg, setMsg] = useState('');
   const [msgErr, setMsgErr] = useState(false);
   const [retryLimit, setRetryLimit] = useState(3);
+  const [confirmJob, setConfirmJob] = useState<any>(null);
 
   const notice = (text: string, err = false) => { setMsg(text); setMsgErr(err); };
 
@@ -44,16 +45,15 @@ export default function JobsPage({ tick }: { tick: number }) {
   useEffect(() => { load(); }, [tick]);
   useEffect(() => { get('/api/settings').then(s => setRetryLimit(Number(s?.scheduler?.autoRetryLimit ?? 3))).catch(() => {}); }, []);
 
-  const removeJob = (j: any) => {
+  const removeJob = async (j: any) => {
     const download = isDownload(j);
-    const confirmText = download
-      ? `确定删除「${jobTitle(j)}」吗？仅移除任务记录，已下载到本地的文件与网盘资源不会被删除。`
-      : `确定删除「${jobTitle(j)}」吗？将同步删除网盘目录 ${j.targetPath || '（该任务对应目录）'}，并移除本地记录，此操作不可恢复。`;
-    if (!window.confirm(confirmText)) return;
-    del(`/api/jobs/${j.id}`)
-      .then(() => { notice(download ? '已删除任务记录' : '已删除任务并清理网盘文件'); load(); })
-      .catch((err: any) => notice(err.message || '删除失败', true));
+    await del(`/api/jobs/${j.id}`);
+    notice(download ? '已删除任务记录' : '已删除任务并清理网盘文件');
+    load();
   };
+  const confirmMessage = (j: any) => isDownload(j)
+    ? `仅移除任务记录，已下载到本地的文件与网盘资源不会被删除。`
+    : `将同步删除网盘目录 ${j.targetPath || '（该任务对应目录）'}，并移除本地记录，此操作不可恢复。`;
 
   const activeCount = jobs.filter(isActive).length;
   const failedCount = jobs.filter(j => j.status === 'failed').length;
@@ -63,7 +63,7 @@ export default function JobsPage({ tick }: { tick: number }) {
       <div className="panel p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-baseline gap-2.5">
-            <h2 className="text-[15px] font-semibold">任务队列</h2>
+            <h2 className="text-[14px] font-semibold">任务队列</h2>
             <span className="text-xs text-[var(--text-muted)]">进行中与失败任务 · 共 {jobs.length} 项</span>
           </div>
           <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]" title="进行中包含排队、运行与已暂停任务">
@@ -90,7 +90,7 @@ export default function JobsPage({ tick }: { tick: number }) {
                       : 'border-[var(--brand)]/20 bg-[var(--brand-pale)] text-[var(--brand-soft)]'}`}>
                       {download ? '下载到本地' : '转存归位'}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={jobTitle(j)}>{jobTitle(j)}</span>
+                    <span className="min-w-0 flex-1 truncate text-[14px] font-semibold" title={jobTitle(j)}>{jobTitle(j)}</span>
                     {active && j.stage && <span className="chip shrink-0 border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]">{j.stageLabel || stageLabel(j.stage)}</span>}
                     <StatusBadge status={j.status} />
                     <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -123,7 +123,7 @@ export default function JobsPage({ tick }: { tick: number }) {
                         </button>
                       )}
                       <button className="btn-danger h-8 w-8 p-0" title={download ? '删除任务记录（保留本地文件）' : '删除任务并清理网盘文件与文件夹'}
-                        onClick={() => removeJob(j)}>
+                        onClick={() => setConfirmJob(j)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -144,6 +144,11 @@ export default function JobsPage({ tick }: { tick: number }) {
           </div>
         )}
       </div>
+      {confirmJob && (
+        <ConfirmDialog label="删除任务" title={`删除「${jobTitle(confirmJob)}」？`}
+          message={confirmMessage(confirmJob)} onClose={() => setConfirmJob(null)}
+          onConfirm={() => removeJob(confirmJob)} onError={(e: any) => notice(e.message || '删除失败', true)} />
+      )}
     </div>
   );
 }

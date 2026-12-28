@@ -10,17 +10,19 @@ services:
       TZ: "Asia/Shanghai"
       PUID: "1000"
       PGID: "1000"
-      # 生产环境请改为随机长字符串，首次登录后立即修改默认密码
-      JWT_SECRET: "${JWT_SECRET:-please-change-this-secret-32chars}"
+      # 留空则自动生成 48 字节随机密钥并持久化到 ./data/.jwt_secret；
+      # 自定义需至少 32 字符且不得为示例占位符
+      JWT_SECRET: "${JWT_SECRET:-}"
       INIT_ADMIN_USER: "${INIT_ADMIN_USER:-admin}"
-      INIT_ADMIN_PASSWORD: "${INIT_ADMIN_PASSWORD:-admin123}"
+      # 留空则生成随机初始密码写入 ./data/.init_admin_password，首次登录强制修改
+      INIT_ADMIN_PASSWORD: "${INIT_ADMIN_PASSWORD:-}"
       # 国内 NAS 访问 Telegram / TMDB 时配置代理（留空则直连）
       PROXY_URL: "${PROXY_URL:-}"
       # 反代部署时指定对外根地址；仅当反代可信时才开启 X-Forwarded-* 信任
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-0}"
       CORS_ORIGINS: "${CORS_ORIGINS:-}"
-      # 可选：宿主机浏览器调试地址，用于 CDP 读取已登录 Cookie（含 HttpOnly）
+      # 可选：本机浏览器调试地址（仅允许 127.0.0.1 / localhost / ::1），用于 CDP 读取已登录 Cookie
       CDP_URL: "${CDP_URL:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"

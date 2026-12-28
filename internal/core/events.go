@@ -32,8 +32,17 @@ func (b *EventBus) Publish(topic string, data any) {
 	}
 	b.mu.RUnlock()
 
+	// 同步顺序执行订阅回调：当前订阅者数量很少，避免高频日志事件下为每条消息
+	// 为每个订阅者创建 goroutine 造成调度风暴；单个回调 panic 不影响其他订阅者或发布者。
 	for _, fn := range handlers {
-		go fn(data)
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					slog.Error("event subscriber panic", "topic", topic, "panic", v)
+				}
+			}()
+			fn(data)
+		}()
 	}
 	payload, err := json.Marshal(data)
 	if err != nil {

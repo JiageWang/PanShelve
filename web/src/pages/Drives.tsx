@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Cookie, KeyRound, QrCode, RefreshCw, Trash2 } from 'lucide-react';
-import { del, get, post } from '../lib/api';
+import { del, get, post, put } from '../lib/api';
 import { DriveIcon } from '../lib/driveIcons';
-import { Empty, StatusBadge } from '../lib/ui';
+import { ConfirmDialog, Empty, StatusBadge } from '../lib/ui';
 
 const DRIVES = [
   { id: 'baidu', name: '百度网盘', need: 'BDUSS Cookie（pan.baidu.com）' },
@@ -32,6 +32,7 @@ export default function DrivesPage() {
   const [msgErr, setMsgErr] = useState(false);
   const [checkMsgs, setCheckMsgs] = useState<Record<number, { text: string; ok: boolean }>>({});
   const [busy, setBusy] = useState(false);
+  const [confirmAccount, setConfirmAccount] = useState<any>(null);
 
   const notice = (text: string, err = false) => { setMsg(text); setMsgErr(err); };
   const load = () => get('/api/drives').then(setAccounts).catch((e: any) => notice(e.message || '网盘列表加载失败', true));
@@ -51,11 +52,13 @@ export default function DrivesPage() {
   useEffect(() => { load(); }, []);
 
   const selected = DRIVES.find(d => d.id === type)!;
+  // 每种网盘仅允许登录一个账号：已授权时扫码/手动输入都用于覆盖该账号凭据
+  const existing = useMemo(() => accounts.find(a => a.type === type) || null, [accounts, type]);
 
   const startQR = async () => {
     setBusy(true); setQrData(''); setQrSid(''); setQrStatus('正在获取二维码...'); notice('');
     try {
-      const r = await post('/api/auth/qr/start', { type, name: name || undefined });
+      const r = await post('/api/auth/qr/start', { type, name: existing?.name || name || undefined });
       setQrSid(r.id);
       setQrData(r.qr);
       setQrStatus(r.message);
@@ -91,7 +94,7 @@ export default function DrivesPage() {
         setQrStatus(r.message);
         if (r.status === 'success') {
           stopped = true;
-          notice('扫码登录成功：' + r.message);
+          notice((existing ? '账号已重新授权：' : '扫码登录成功：') + r.message);
           // 清空上一次的旧检测文案，避免与新登录后的账号状态矛盾
           setCheckMsgs({});
           setQrSid(''); load();
@@ -115,18 +118,21 @@ export default function DrivesPage() {
     e.preventDefault();
     setBusy(true); notice('');
     try {
-      const r = await post('/api/drives', { type, name: name || undefined, cookie, accessToken, refreshToken, bdstoken });
-      notice(`账号已保存：${r.account.name}，检测结果：${r.check?.message || '未知'}`, !r.check?.valid);
+      const body = { cookie, accessToken, refreshToken, bdstoken };
+      const r = existing
+        ? await put(`/api/drives/${existing.id}/credentials`, body)
+        : await post('/api/drives', { type, name: name || undefined, ...body });
+      notice(`${existing ? '账号凭据已更新' : '账号已保存'}：${r.account.name}，检测结果：${r.check?.message || '未知'}`, !r.check?.valid);
       setCookie(''); setAccessToken(''); setRefreshToken(''); setBdstoken('');
       load();
     } catch (err: any) { notice(err.message || '保存失败', true); }
     finally { setBusy(false); }
   };
 
-  const removeAccount = (a: any) => {
-    if (!window.confirm(`确定删除「${a.name}」吗？将移除该账号在媒体库中的所有记录，并清理对应的 strm 直链缓存，此操作不可恢复。`)) return;
-    del(`/api/drives/${a.id}`).then(() => { notice(`已删除账号「${a.name}」并清理媒体库记录`); load(); })
-      .catch((e: any) => notice(e.message || '删除失败', true));
+  const removeAccount = async (a: any) => {
+    await del(`/api/drives/${a.id}`);
+    notice(`已删除账号「${a.name}」并清理媒体库记录`);
+    load();
   };
 
   return (
@@ -139,8 +145,13 @@ export default function DrivesPage() {
               type === d.id ? 'border-[var(--ink)] shadow-[var(--shadow-1)]' : 'hover:border-[var(--border-strong)]'
             }`}>
             <DriveIcon type={d.id} className="h-10 w-10" />
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold">{d.name}</div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <div className="text-[14px] font-semibold">{d.name}</div>
+                {accounts.some(a => a.type === d.id) && (
+                  <span className="shrink-0 rounded-[4px] bg-[var(--success)]/10 px-1.5 py-0.5 text-[11px] font-medium text-[var(--success)]">已授权</span>
+                )}
+              </div>
               <div className="truncate text-[11px] text-[var(--text-muted)]">{d.need}</div>
             </div>
           </button>
@@ -152,23 +163,32 @@ export default function DrivesPage() {
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="segment">
             {([
-              { k: 'qr', label: '扫码登录', icon: QrCode },
-              { k: 'manual', label: '手动输入 Token / Cookie', icon: Cookie },
+              { k: 'qr', label: existing ? '重新扫码授权' : '扫码登录', icon: QrCode },
+              { k: 'manual', label: existing ? '更新 Token / Cookie' : '手动输入 Token / Cookie', icon: Cookie },
             ] as const).map(m => (
               <button key={m.k} data-active={mode === m.k} onClick={() => { setMode(m.k); notice(''); }} className="segment-item">
                 <m.icon className="h-3.5 w-3.5" /> {m.label}
               </button>
             ))}
           </div>
-          <div className="w-full max-w-[220px]">
-            <input className="input py-2 text-xs" placeholder={`账号名称（默认 ${selected.name}）`} aria-label="账号名称（可选）" value={name} onChange={e => setName(e.target.value)} />
-          </div>
+          {!existing && (
+            <div className="w-full max-w-[220px]">
+              <input className="input py-2 text-xs" placeholder={`账号名称（默认 ${selected.name}）`} aria-label="账号名称（可选）" value={name} onChange={e => setName(e.target.value)} />
+            </div>
+          )}
         </div>
+
+        {existing && (
+          <div className="notice notice-info mb-4">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>每种网盘仅允许登录一个账号。{selected.name} 当前已授权「{existing.name}」，重新扫码或提交新凭据将直接覆盖该账号的登录态，不会新增账号；如需更换账号请先删除下方已有账号。</span>
+          </div>
+        )}
 
         {mode === 'qr' && (
           <div className="flex flex-col items-center rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-6">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--ink)]">
-              <DriveIcon type={type} className="h-7 w-7" /> 扫码登录 · {selected.name}
+            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink)]">
+              <DriveIcon type={type} className="h-7 w-7" /> {existing ? '重新扫码授权' : '扫码登录'} · {selected.name}
             </div>
             <div className="my-5 grid h-[220px] w-[220px] place-items-center rounded-[10px] border border-[var(--border)] bg-white p-2.5 shadow-[var(--shadow-1)]">
               {qrData ? (
@@ -190,7 +210,7 @@ export default function DrivesPage() {
         {mode === 'manual' && (
           <form onSubmit={doManual} className="space-y-4">
             <h3 className="flex items-center gap-2 text-[14px] font-semibold">
-              <DriveIcon type={type} className="h-7 w-7" /> 手动输入 Token / Cookie · {selected.name}
+              <DriveIcon type={type} className="h-7 w-7" /> {existing ? '更新 Token / Cookie' : '手动输入 Token / Cookie'} · {selected.name}
             </h3>
             <div className="grid gap-3 md:grid-cols-2">
               <div><label className="label">Cookie 字符串或 JSON 数组</label><input className="input" placeholder="K1=V1; K2=V2" value={cookie} onChange={e => setCookie(e.target.value)} /></div>
@@ -200,7 +220,7 @@ export default function DrivesPage() {
               </>}
               {type === 'baidu' && <div><label className="label">bdstoken（可选）</label><input className="input" value={bdstoken} onChange={e => setBdstoken(e.target.value)} /></div>}
             </div>
-            <button className="btn-primary" disabled={busy}><KeyRound className="h-4 w-4" /> 保存并检测账号</button>
+            <button className="btn-primary" disabled={busy}><KeyRound className="h-4 w-4" /> {existing ? '更新凭据并检测' : '保存并检测账号'}</button>
           </form>
         )}
 
@@ -210,7 +230,7 @@ export default function DrivesPage() {
       {/* 第三步：已授权账号 */}
       <div className="panel p-5">
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-[15px] font-semibold">已授权网盘账号 <span className="ml-1 text-xs font-normal text-[var(--text-muted)]">({accounts.length})</span></h3>
+          <h3 className="text-[14px] font-semibold">已授权网盘账号 <span className="ml-1 text-xs font-normal text-[var(--text-muted)]">({accounts.length})</span></h3>
           <button className="btn-ghost h-8 px-2.5 py-0 text-xs" onClick={load}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>
         </div>
         {accounts.length === 0 ? (
@@ -223,7 +243,7 @@ export default function DrivesPage() {
                   <div className="flex items-center gap-2.5">
                     <DriveIcon type={a.type} className="h-8 w-8" />
                     <div>
-                      <div className="text-[13px] font-semibold">{a.name}</div>
+                      <div className="text-[14px] font-semibold">{a.name}</div>
                       <div className="font-mono text-[11px] text-[var(--text-muted)]">{a.type} · #{a.id}</div>
                     </div>
                   </div>
@@ -233,7 +253,7 @@ export default function DrivesPage() {
                   <button className="btn-ghost h-8 flex-1 py-0 text-xs" onClick={() => checkAccount(a.id)}>
                     <CheckCircle2 className="h-3.5 w-3.5" /> 检测
                   </button>
-                  <button className="btn-danger h-8 px-2.5 py-0 text-xs" onClick={() => removeAccount(a)}>
+                  <button className="btn-danger h-8 px-2.5 py-0 text-xs" onClick={() => setConfirmAccount(a)}>
                     <Trash2 className="h-3.5 w-3.5" /> 删除
                   </button>
                 </div>
@@ -252,6 +272,12 @@ export default function DrivesPage() {
           </div>
         )}
       </div>
+      {confirmAccount && (
+        <ConfirmDialog label="删除网盘账号" title={`删除「${confirmAccount.name}」？`}
+          message="将移除该账号在媒体库中的所有记录，并清理对应的 strm 直链缓存，此操作不可恢复。"
+          onClose={() => setConfirmAccount(null)} onConfirm={() => removeAccount(confirmAccount)}
+          onError={(e: any) => notice(e.message || '删除失败', true)} />
+      )}
     </div>
   );
 }

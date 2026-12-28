@@ -66,6 +66,64 @@ type JobPreview struct {
 	TmdbID             int           `json:"tmdbId,omitempty"`
 }
 
+// noVideoDiagnostic 对无视频文件的分享给出具体诊断，避免用户误以为链接解析失败。
+func noVideoDiagnostic(files []drives.ShareFile) string {
+	extCount := map[string]int{}
+	audio, image, other := 0, 0, 0
+	for _, f := range files {
+		if f.IsDir {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(f.Name))
+		if ext == "" {
+			continue
+		}
+		extCount[ext]++
+		switch {
+		case audioExts[ext]:
+			audio++
+		case imageExts[ext]:
+			image++
+		default:
+			other++
+		}
+	}
+	topExt, topN := "", 0
+	for ext, n := range extCount {
+		if n > topN || (n == topN && ext < topExt) {
+			topExt, topN = ext, n
+		}
+	}
+	parts := []string{}
+	if audio > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个音频文件", audio))
+	}
+	if image > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个图片文件", image))
+	}
+	if other > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个其它文件", other))
+	}
+	if len(parts) == 0 {
+		return "分享中没有可转存的视频或媒体文件"
+	}
+	suffix := ""
+	if topExt != "" {
+		suffix = fmt.Sprintf("（主要为 %s，共 %d 个）", topExt, topN)
+	}
+	return fmt.Sprintf("分享中只有 %s%s，没有可转存的影视视频文件；本系统仅支持电影/剧集视频转存", strings.Join(parts, "、"), suffix)
+}
+
+var audioExts = map[string]bool{
+	".mp3": true, ".m4a": true, ".flac": true, ".wav": true, ".aac": true,
+	".ogg": true, ".opus": true, ".wma": true, ".ape": true, ".alac": true,
+}
+
+var imageExts = map[string]bool{
+	".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true,
+	".bmp": true, ".heic": true, ".tif": true, ".tiff": true,
+}
+
 // PreviewJob 解析分享目录并构造转存前的选择/确认信息；不产生任何转存或网盘写入。
 // selection 可为空；传入时按用户选择的媒体类型重新计算候选、季分组与归位预览。
 func PreviewJob(resourceID, accountID int64, selection ...*TransferSelection) (*JobPreview, error) {
@@ -106,7 +164,7 @@ func PreviewJob(resourceID, accountID int64, selection ...*TransferSelection) (*
 
 	candidates := candidateVideoFiles(info.Files)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("分享中没有可转存的视频或媒体文件")
+		return nil, fmt.Errorf("%s", noVideoDiagnostic(info.Files))
 	}
 	best := pickBestMediaFile(info.Files, res.MediaType, res.Year)
 	files := make([]PreviewFile, 0, min(len(candidates), 100))
