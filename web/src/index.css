@@ -1,121 +1,237 @@
 @import "tailwindcss";
 
+/* ============================================================
+   PanShelve · 设计令牌
+   调性：极简纯白工作台（参照 HolyArena 参考页）
+   纯白画布 + 极浅灰侧栏 + 发丝线 #ECECEC + 统一 10px 卡片圆角，
+   黑白灰为主，红色仅作「查看全部 / 状态提示」点缀。
+   ============================================================ */
 :root {
-  color-scheme: dark;
-  --bg-page: #0B0A14;
-  --surface: #141224;
-  --surface-elevated: #1D1A31;
-  --input: #100E1D;
-  --surface-hover: #24203A;
-  --sidebar: #0F0D1C;
-  --border-subtle: #2A2542;
-  --border: #38325A;
-  --border-strong: #4B4472;
-  --text-primary: #EFEDFC;
-  --text-secondary: #B7B1D4;
-  --text-muted: #8A83AC;
-  --text-disabled: #635C84;
-  --brand: #A09DEE;
-  --brand-hover: #B4B1F5;
-  --brand-soft: #D6D3FB;
-  --brand-pale: #EAE7FA;
-  --brand-cyan: #42BCDC;
-  --brand-cyan-soft: #8CD9EE;
-  --ink-on-brand: #15112C;
-  --success: #63D6A8;
-  --warning: #E6B86B;
-  --danger: #F08AA0;
-  --info: #7BCDE8;
+  color-scheme: light;
+
+  /* 表面与画布 */
+  --bg-page: #ffffff;
+  --sidebar: #fafafa;
+  --surface: #ffffff;
+  --surface-subtle: #fafafa;
+  --surface-hover: #f3f3f3;
+  --input: #ffffff;
+
+  /* 发丝线分隔 */
+  --border-subtle: #f0f0f0;
+  --border: #e9e9e9;
+  --border-strong: #d6d6d6;
+
+  /* 文字 */
+  --ink: #181818;
+  --text-secondary: #525252;
+  --text-muted: #8a8a8a;
+  --text-disabled: #b5b5b5;
+  --ink-on-brand: #ffffff;
+
+  /* 主强调：中性黑，保证所有交互高亮统一克制 */
+  --brand: #1c1c1c;
+  --brand-hover: #333333;
+  --brand-soft: #1c1c1c;
+  --brand-pale: #f3f3f3;
+
+  /* 红色点缀：仅用于「查看全部」、状态红点与异常 */
+  --accent: #e5484d;
+  --accent-hover: #d13438;
+
+  /* 语义状态 */
+  --success: #16803c;
+  --success-bg: #f0fdf4;
+  --warning: #b45309;
+  --warning-bg: #fffbeb;
+  --danger: #d13438;
+  --danger-bg: #fef2f2;
+  --info: #2563eb;
+  --info-soft: #1d4ed8;
+  --info-bg: #eff6ff;
+  --queued: #737373;
+
+  /* 网盘识别色 */
+  --drive-quark: #5b58d6;
+  --drive-aliyun: #0e86b8;
+  --drive-baidu: #2b62d9;
+  --drive-115: #c2622e;
+
+  /* 遮罩与阴影：以边框为主，仅弹层保留轻阴影 */
+  --scrim: rgba(24, 24, 24, 0.28);
+  --shadow-1: 0 1px 2px rgba(24, 24, 24, 0.025);
+  --shadow-2: 0 6px 20px rgba(24, 24, 24, 0.07);
+  --shadow-3: 0 18px 48px rgba(24, 24, 24, 0.13);
+
+  /* 字体：展示字 Manrope + 正文 IBM Plex Sans + 等宽 IBM Plex Mono */
+  --font-display: "Manrope", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-body: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+
+  /* 字阶 */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+
+  /* 统一圆角：6 / 10 / 12 */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+  --dur-base: 280ms;
+  --dur-slow: 560ms;
 }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-/* 始终预留滚动条空间，避免页面切换时滚动条出现/消失导致菜单与内容横向跳动 */
 html { scrollbar-gutter: stable; overflow-y: scroll; }
+
 body {
   background-color: var(--bg-page);
-  background-image:
-    radial-gradient(900px 420px at 78% -12%, rgba(160,157,238,0.055), transparent 65%),
-    radial-gradient(700px 360px at 8% 108%, rgba(66,188,220,0.035), transparent 65%);
-  background-attachment: fixed;
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  letter-spacing: 0.005em;
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
 }
 
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
 *:focus-visible {
-  outline: 2px solid #D6D3FB;
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .01ms !important;
-    transition-duration: .01ms !important;
-  }
-}
-
-::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #38325A; border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: #4B4472; }
+::-webkit-scrollbar-thumb { background: #dedede; border-radius: 7px; }
+::-webkit-scrollbar-thumb:hover { background: #bdbdbd; }
+
+/* 弹层遮罩统一柔化 */
+.modal-scrim {
+  background: var(--scrim);
+  backdrop-filter: blur(2px);
+}
 
 @layer components {
+  /* 卡片：统一 10px 圆角 + 1px 发丝线，不堆阴影 */
   .panel {
-    @apply rounded-xl border border-[#2A2542] bg-[#141224] shadow-[0_1px_2px_rgba(0,0,0,0.18)];
+    @apply rounded-[10px] border border-[var(--border)] bg-[var(--surface)];
   }
   .input {
-    @apply w-full rounded-[10px] border border-[#38325A] bg-[#100E1D] px-3.5 py-2.5 text-sm text-[#EFEDFC] outline-none transition duration-150 ease-out placeholder:text-[#8A83AC] focus:border-[#A09DEE] focus:ring-2 focus:ring-[#A09DEE]/15;
+    @apply w-full rounded-[8px] border border-[var(--border)] bg-[var(--input)] px-3 py-2 text-[13px] text-[var(--ink)] outline-none transition duration-150 ease-out placeholder:text-[var(--text-muted)] focus:border-[var(--ink)] focus:ring-[2px] focus:ring-[var(--ink)]/8;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed;
+    @apply inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[13px] font-medium transition duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-45;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed border border-[#A09DEE] bg-[#A09DEE] text-[#15112C] hover:bg-[#B4B1F5];
+    @apply inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-[8px] border border-[var(--ink)] bg-[var(--ink)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--ink-on-brand)] transition duration-150 ease-out hover:bg-[#333333] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed border border-[#38325A] bg-[#1D1A31] text-[#EFEDFC] hover:border-[#4B4472] hover:bg-[#24203A];
+    @apply inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] transition duration-150 ease-out hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
   }
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed border border-[rgba(240,138,160,0.30)] bg-[rgba(240,138,160,0.12)] text-[#F08AA0] hover:bg-[rgba(240,138,160,0.18)];
+    @apply inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-[8px] border border-[var(--danger)]/25 bg-[var(--danger-bg)] px-3 py-1.5 text-[13px] font-medium text-[var(--danger)] transition duration-150 ease-out hover:border-[var(--danger)]/45 hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-45;
   }
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium;
+    @apply inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[11px] font-medium leading-5;
   }
   .label {
-    @apply mb-1.5 block text-[11px] font-medium tracking-wide text-[#8A83AC];
+    @apply mb-1.5 block text-[11px] font-medium text-[var(--text-muted)];
+  }
+  /* 分段控件 / 筛选胶囊 */
+  .segment {
+    @apply inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--surface-hover)] p-0.5;
+  }
+  .segment-item {
+    @apply inline-flex min-h-[28px] items-center justify-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium text-[var(--text-muted)] transition duration-150 ease-out hover:text-[var(--ink)];
+  }
+  .segment-item[data-active="true"] {
+    @apply bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-1)];
+  }
+  /* 状态提示条 */
+  .notice {
+    @apply flex items-start gap-2 rounded-[8px] border px-3 py-2 text-xs leading-relaxed;
+  }
+  .notice-info { @apply border-[var(--info)]/20 bg-[var(--info-bg)] text-[var(--info)]; }
+  .notice-ok { @apply border-[var(--success)]/20 bg-[var(--success-bg)] text-[var(--success)]; }
+  .notice-warn { @apply border-[var(--warning)]/20 bg-[var(--warning-bg)] text-[var(--warning)]; }
+  .notice-err { @apply border-[var(--danger)]/20 bg-[var(--danger-bg)] text-[var(--danger)]; }
+  /* 红色「查看全部 >」链接 */
+  .link-more {
+    @apply inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--accent)] transition hover:text-[var(--accent-hover)];
   }
 }
 
-/* 统一所有下拉框外观，去掉操作系统默认箭头与浅色弹层 */
+/* 统一所有下拉框外观 */
 select,
 select.input {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
-  color-scheme: dark;
+  color-scheme: light;
   cursor: pointer;
   padding-right: 2.25rem;
-  background-color: #100E1D;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238A83AC' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-color: var(--input);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.6rem center;
   background-size: 15px;
 }
-select.input:hover:not(:disabled) {
-  border-color: #4B4472;
-}
-select.input:focus {
-  border-color: #A09DEE;
-}
+select.input:hover:not(:disabled) { border-color: var(--border-strong); }
+select.input:focus { border-color: var(--ink); }
 select option,
-select optgroup {
-  background-color: #100E1D;
-  color: #EFEDFC;
-}
+select optgroup { background-color: var(--surface); color: var(--ink); }
 select option:checked,
-select option:hover {
-  background-color: #24203A;
-  color: #D6D3FB;
+select option:hover { background-color: var(--surface-hover); color: var(--ink); }
+
+input[type="checkbox"],
+input[type="radio"] { accent-color: var(--ink); width: 14px; height: 14px; cursor: pointer; }
+
+code, pre, .font-mono { font-family: var(--font-mono); }
+
+/* 轻量入场动效 */
+@keyframes enter-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes enter-pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* 使用 backwards 而非 both：动画结束后不残留 transform，
+   避免给内部 position:fixed 弹层创建错误的包含块 */
+@media (prefers-reduced-motion: no-preference) {
+  .enter-1 { animation: enter-up 340ms var(--ease-out) backwards; }
+  .enter-2 { animation: enter-up 340ms var(--ease-out) 60ms backwards; }
+  .enter-3 { animation: enter-up 340ms var(--ease-out) 120ms backwards; }
+  .modal-enter { animation: enter-pop 220ms var(--ease-out) backwards; }
+  .scrim-enter { animation: fade-in 160ms ease-out backwards; }
+}
+/* 侧栏宽度由 CSS 变量驱动，支持拖拽调整与折叠 */
+@media (min-width: 768px) {
+  .app-main { padding-left: var(--sidebar-w, 176px); }
+}
+@media (pointer: coarse) {
+  .btn, .btn-primary, .btn-ghost, .btn-danger, .segment-item { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
 }

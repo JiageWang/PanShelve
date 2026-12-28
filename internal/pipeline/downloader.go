@@ -13,10 +13,11 @@ import (
 )
 
 type DownloadOptions struct {
-	URL        string
-	Dest       string
-	Headers    map[string]string
-	OnProgress func(done, total int64)
+	URL          string
+	Dest         string
+	Headers      map[string]string
+	ExpectedSize int64
+	OnProgress   func(done, total int64)
 }
 
 func Download(ctx context.Context, opts DownloadOptions) error {
@@ -50,6 +51,9 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusRequestedRangeNotSatisfiable && existing > 0 {
+		if opts.ExpectedSize > 0 && existing != opts.ExpectedSize {
+			return fmt.Errorf("本地残留文件大小不匹配：期望 %d 字节，实际 %d 字节，请删除残留文件后重试", opts.ExpectedSize, existing)
+		}
 		return nil // 已完整下载
 	}
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent {
@@ -99,6 +103,9 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 		if readErr != nil {
 			return readErr
 		}
+	}
+	if opts.ExpectedSize > 0 && done != opts.ExpectedSize {
+		return fmt.Errorf("下载不完整：期望 %d 字节，实际 %d 字节", opts.ExpectedSize, done)
 	}
 	if opts.OnProgress != nil {
 		opts.OnProgress(done, total)

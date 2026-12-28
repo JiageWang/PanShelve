@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { HashRouter, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, Cloud, ListChecks, LogOut, Radio,
-  ScrollText, Search, Settings, ShieldCheck, Library, Zap,
+  AlertCircle, CheckCircle2, Cloud, FolderOpen, Home, ListChecks,
+  LogOut, Menu, PanelLeftClose, PanelLeftOpen, Radio, ScrollText, Search, Settings, X,
 } from 'lucide-react';
 import { connectEvents, getToken, post, setToken } from './lib/api';
 import Login from './pages/Login';
+import HomePage from './pages/Home';
 import LogsPage from './pages/Logs';
 import MediaLibraryPage from './pages/MediaLibrary';
 import SearchPage from './pages/Search';
@@ -14,15 +15,16 @@ import DrivesPage from './pages/Drives';
 import JobsPage from './pages/Jobs';
 import SettingsPage from './pages/Settings';
 
-// 菜单按日常使用流程分组排布：先资源与媒体，再账号与系统配置
+// 紧凑侧栏：先日常入口，再采集与系统，参照参考页分组结构
 const nav = [
-  { to: '/search', label: '资源搜索', icon: Search, desc: '在线搜索、匹配排序与一键转存', group: '资源与媒体' },
-  { to: '/library', label: '媒体库', icon: Library, desc: '扫描网盘 PanShelve 目录，自动搜刮海报与元数据', group: '资源与媒体' },
-  { to: '/jobs', label: '任务管理', icon: ListChecks, desc: '转存队列、阶段进度、失败重试与断点恢复', group: '资源与媒体' },
-  { to: '/channels', label: '订阅频道', icon: Radio, desc: 'Telegram 公开频道订阅与增量采集', group: '资源与媒体' },
-  { to: '/drives', label: '网盘授权', icon: Cloud, desc: '四家网盘登录与凭据维护', group: '账号与系统' },
-  { to: '/settings', label: '系统设置', icon: Settings, desc: 'TMDB 刮削、媒体根目录与本地映射、命名模板、strm 服务、代理与密码', group: '账号与系统' },
-  { to: '/logs', label: '系统日志', icon: ScrollText, desc: '运行日志、级别筛选与实时刷新', group: '账号与系统' },
+  { to: '/', label: '首页', icon: Home, group: '' },
+  { to: '/search', label: '资源搜索', icon: Search, group: '' },
+  { to: '/library', label: '媒体库', icon: FolderOpen, group: '' },
+  { to: '/jobs', label: '任务管理', icon: ListChecks, group: '' },
+  { to: '/channels', label: '订阅频道', icon: Radio, group: '采集' },
+  { to: '/drives', label: '网盘授权', icon: Cloud, group: '采集' },
+  { to: '/settings', label: '系统设置', icon: Settings, group: '系统' },
+  { to: '/logs', label: '系统日志', icon: ScrollText, group: '系统' },
 ];
 
 export default function App() {
@@ -44,7 +46,7 @@ export default function App() {
       setTick(t => t + 1);
       if (topic === 'job' && data?.action === 'updated') {
         if (data.job?.status === 'completed') showToast(`转存完成：${data.job.targetPath || '#' + data.job.id}`);
-        if (data.job?.status === 'failed') showToast(`任务 #${data.job.id} 失败：${data.job.error || '请查看任务详情'}，请在『任务管理』重试`, 'err');
+        if (data.job?.status === 'failed') showToast(`任务 #${data.job.id} 失败：${data.job.error || '请查看任务详情'}，请在「任务管理」重试`, 'err');
       }
       if (topic === 'resource' && data?.action === 'scan_complete' && data.inserted > 0) {
         showToast(`频道扫描新增 ${data.inserted} 条资源`);
@@ -54,7 +56,7 @@ export default function App() {
         else showToast(`媒体库扫描完成：发现 ${data.result?.found || 0} 部作品`);
       }
       if (topic === 'drive' && data?.action === 'checked' && data.status && data.status !== 'ok') {
-        showToast(`网盘账号校验异常（${data.status}），转存会失败，请前往『网盘授权』重新登录`, 'err');
+        showToast(`网盘账号校验异常（${data.status}），转存会失败，请前往「网盘授权」重新登录`, 'err');
       }
     }, setSseOk);
     return stop;
@@ -76,129 +78,255 @@ export default function App() {
 
   return (
     <HashRouter>
-      <Shell sseOk={sseOk} tick={tick} onLogout={doLogout} toast={toast} onToast={showToast} />
+      <Shell sseOk={sseOk} tick={tick} onLogout={doLogout} toast={toast} onToast={showToast} onDismissToast={() => setToast(null)} />
     </HashRouter>
   );
 }
 
-function Shell({ sseOk, tick, onLogout, toast, onToast }: {
+function Shell({ sseOk, tick, onLogout, toast, onToast, onDismissToast }: {
   sseOk: boolean; tick: number; onLogout: () => void;
   toast: { text: string; kind: 'ok' | 'err' } | null;
   onToast: (msg: string, kind?: 'ok' | 'err') => void;
+  onDismissToast: () => void;
 }) {
   const loc = useLocation();
   const navigate = useNavigate();
-  const defaultTo = nav[0].to;
-  const current = nav.find(n => n.to === loc.pathname) || nav[0];
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('panshelve.sidebar.width'));
+    return saved >= 140 && saved <= 280 ? Math.round(saved) : 176;
+  });
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('panshelve.sidebar.collapsed') === '1');
+  const [resizing, setResizing] = useState(false);
+
+  const effectiveWidth = collapsed ? 60 : sidebarWidth;
 
   useEffect(() => {
-    if (!nav.some(n => n.to === loc.pathname)) {
-      navigate(defaultTo, { replace: true });
+    localStorage.setItem('panshelve.sidebar.width', String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    localStorage.setItem('panshelve.sidebar.collapsed', collapsed ? '1' : '0');
+  }, [collapsed]);
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    setResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    const onMove = (ev: PointerEvent) => {
+      setSidebarWidth(Math.min(280, Math.max(140, Math.round(startW + ev.clientX - startX))));
+    };
+    const onUp = () => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      setResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  useEffect(() => {
+    const base = '/' + (loc.pathname.split('/')[1] || '');
+    if (!nav.some(n => n.to === base)) navigate('/', { replace: true });
+  }, [loc.pathname, navigate]);
+
+  useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
+  useEffect(() => { setDrawerOpen(false); }, [loc.pathname]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  const quickSearch = () => {
+    navigate('/search');
+    setFocusTick(t => t + 1);
+  };
+
+  // Ctrl / Cmd + K 唤起全局搜索
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        quickSearch();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navigate]);
+
+  const renderPage = (path: string) => {
+    if (path === '/library' || path.startsWith('/library/')) return <MediaLibraryPage />;
+    switch (path) {
+      case '/': return <HomePage />;
+      case '/channels': return <ChannelsPage />;
+      case '/drives': return <DrivesPage />;
+      case '/jobs': return <JobsPage tick={tick} />;
+      case '/logs': return <LogsPage tick={tick} />;
+      case '/settings': return <SettingsPage onToast={onToast} />;
+      default: return null;
     }
-  }, [loc.pathname, navigate, defaultTo]);
+  };
 
-  // 切换菜单时立即归零滚动位置，避免长页面滚动后切换导致侧栏位置抖动
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [loc.pathname]);
-
-  return (
-    <div className="flex min-h-screen">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#2A2542] bg-[#0F0D1C] px-4 py-6 lg:flex">
-        <div className="flex items-center gap-3 px-2">
-          <img src="./panshelve-icon.png" alt="PanShelve" className="h-11 w-11 rounded-xl object-contain" />
-          <div>
-            <div className="text-base font-bold tracking-tight">PanShelve</div>
-            <div className="text-[11px] text-[#8A83AC]">网盘资源与媒体库中枢</div>
-          </div>
+  const renderSidebar = (inDrawer: boolean) => {
+    const isCollapsed = !inDrawer && collapsed;
+    return (
+      <div className="flex h-full flex-col">
+        <div className={`flex items-center gap-2 pb-4 pt-4 ${isCollapsed ? 'justify-center px-2' : 'px-3'}`}>
+          <img src="./panshelve-icon.png" alt="PanShelve" className="h-6 w-6 shrink-0 rounded-[6px] object-contain" />
+          {!isCollapsed && (
+            <>
+              <span className="min-w-0 truncate font-display text-[14px] font-extrabold tracking-[-0.03em] text-[var(--ink)]">PanShelve</span>
+              {!inDrawer && (
+                <button type="button" onClick={() => setCollapsed(true)} title="折叠侧栏" aria-label="折叠侧栏"
+                  className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
+                  <PanelLeftClose className="h-[15px] w-[15px]" />
+                </button>
+              )}
+            </>
+          )}
         </div>
+        {isCollapsed && (
+          <div className="px-2 pb-2">
+            <button type="button" onClick={() => setCollapsed(false)} title="展开侧栏" aria-label="展开侧栏"
+              className="grid h-8 w-full place-items-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
+              <PanelLeftOpen className="h-[15px] w-[15px]" />
+            </button>
+          </div>
+        )}
 
-        <nav className="mt-6 space-y-1">
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2" aria-label="主导航">
           {nav.map((item, idx) => (
             <div key={item.to}>
-              {(idx === 0 || nav[idx - 1].group !== item.group) && (
-                <div className="px-3 pb-1 pt-4 text-[11px] font-semibold tracking-wider text-[#8A83AC]">
-                  {item.group}
-                </div>
+              {(idx === 0 || nav[idx - 1].group !== item.group) && item.group && (
+                isCollapsed ? (
+                  <div className="mx-1 my-2.5 border-t border-[var(--border)]" />
+                ) : (
+                  <div className="px-2.5 pb-1 pt-4 text-[10px] font-medium tracking-[0.04em] text-[var(--text-muted)]">
+                    {item.group}
+                  </div>
+                )
               )}
-              <NavLink to={item.to}
-                className={({ isActive }) => `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+              <NavLink to={item.to} end={item.to === '/'} title={isCollapsed ? item.label : undefined}
+                className={({ isActive }) => `flex h-[32px] items-center rounded-[6px] text-[12.5px] transition duration-150 ${
+                  isCollapsed ? 'justify-center px-0' : 'gap-2 px-2.5'
+                } ${
                   isActive
-                    ? 'bg-[#A09DEE]/12 text-[#D6D3FB] shadow-[inset_2px_0_0_#A09DEE]'
-                    : 'text-[#B7B1D4] hover:bg-[#24203A] hover:text-[#EFEDFC]'
+                    ? 'bg-[var(--surface-hover)] font-semibold text-[var(--ink)]'
+                    : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]/70 hover:text-[var(--ink)]'
                 }`}>
-                <item.icon className="h-4.5 w-4.5" />
-                <span>{item.label}</span>
+                <item.icon className="h-[14px] w-[14px] shrink-0" strokeWidth={1.8} />
+                {!isCollapsed && <span className="truncate">{item.label}</span>}
               </NavLink>
             </div>
           ))}
         </nav>
 
-        <div className="mt-auto space-y-3 px-2">
-          <div className="rounded-xl border border-[#2A2542] bg-[#1D1A31] p-3 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-[#8A83AC]">实时连接</span>
-              <span className={`inline-flex items-center gap-1.5 ${sseOk ? 'text-[#63D6A8]' : 'text-[#E6B86B]'}`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${sseOk ? 'bg-[#63D6A8]' : 'bg-[#E6B86B]'}`} />
-                {sseOk ? '在线' : '重连中'}
-              </span>
+        <div className={`border-t border-[var(--border)] ${isCollapsed ? 'px-2 py-3' : 'px-2.5 py-3'}`}>
+          {isCollapsed ? (
+            <div className="flex flex-col items-center gap-2">
+              <div className="relative" title="管理员">
+                <div className="grid h-7 w-7 place-items-center rounded-full bg-[var(--ink)] text-[11px] font-bold text-[var(--ink-on-brand)]">P</div>
+                <span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--sidebar)] ${sseOk ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`} />
+              </div>
+              <button onClick={onLogout} title="退出登录" aria-label="退出登录"
+                className="grid h-7 w-7 place-items-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--danger)]">
+                <LogOut className="h-[14px] w-[14px]" />
+              </button>
             </div>
-            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#8A83AC]">
-              <ShieldCheck className="h-3.5 w-3.5" /> 本地自托管 · 24h 常驻
+          ) : (
+            <div className="flex items-center gap-2">
+              <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--ink)] text-[11px] font-bold text-[var(--ink-on-brand)]">P</div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-semibold text-[var(--ink)]">管理员</div>
+                <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                  <span className={`h-1.5 w-1.5 rounded-full ${sseOk ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`} />
+                  {sseOk ? '已连接' : '重连中'}
+                </div>
+              </div>
+              <button onClick={onLogout} title="退出登录" aria-label="退出登录"
+                className="grid h-7 w-7 place-items-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--danger)]">
+                <LogOut className="h-[14px] w-[14px]" />
+              </button>
             </div>
-          </div>
-          <button onClick={onLogout} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-[#8A83AC] transition hover:bg-[#24203A] hover:text-[#F08AA0]">
-            <LogOut className="h-4 w-4" /> 退出登录
-          </button>
+          )}
         </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-page)]" style={{ '--sidebar-w': `${effectiveWidth}px` } as React.CSSProperties}>
+      <aside style={{ width: effectiveWidth }}
+        className={`fixed inset-y-0 left-0 z-30 hidden border-r border-[var(--border)] bg-[var(--sidebar)] md:block ${resizing ? '' : 'transition-[width] duration-150'}`}>
+        {renderSidebar(false)}
+        {!collapsed && (
+          <div onPointerDown={startResize} onDoubleClick={() => setSidebarWidth(176)}
+            role="separator" aria-orientation="vertical" aria-label="拖动调整侧栏宽度，双击恢复默认宽度"
+            title="拖动调整宽度 · 双击恢复默认"
+            className="group absolute inset-y-0 right-[-3px] z-10 w-[6px] cursor-col-resize">
+            <div className="mx-auto h-full w-[1px] bg-transparent transition group-hover:bg-[var(--border-strong)] group-active:bg-[var(--ink)]" />
+          </div>
+        )}
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[#2A2542] bg-[#0B0A14]/85 px-5 py-4 backdrop-blur-xl lg:px-8">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img src="./panshelve-icon.png" alt="" className="h-8 w-8 rounded-lg object-contain lg:hidden" />
-            <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight">{current.label}</h1>
-              <p className="truncate text-xs text-[#8A83AC]">{current.desc}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <span className={`chip border ${sseOk ? 'border-[#63D6A8]/30 bg-[#63D6A8]/12 text-[#63D6A8]' : 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]'}`}>
-              <Zap className="h-3.5 w-3.5" /> {sseOk ? '实时同步' : '连接中'}
-            </span>
-            <button onClick={onLogout} title="退出登录" className="rounded-lg p-2 text-[#8A83AC] hover:bg-[#24203A] hover:text-[#F08AA0] lg:hidden">
-              <LogOut className="h-4 w-4" />
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="导航菜单">
+          <div className="modal-scrim scrim-enter absolute inset-0" onClick={() => setDrawerOpen(false)} />
+          <aside className="modal-enter relative h-full w-[200px] border-r border-[var(--border)] bg-[var(--sidebar)] shadow-[var(--shadow-3)]">
+            <button onClick={() => setDrawerOpen(false)} aria-label="关闭菜单"
+              className="absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)]">
+              <X className="h-4 w-4" />
             </button>
-          </div>
+            {renderSidebar(true)}
+          </aside>
+        </div>
+      )}
+
+      <div className="app-main flex min-w-0 flex-col">
+        {/* 顶部居中胶囊搜索：无厚重顶栏，仅一条细底线 */}
+        <header className="sticky top-0 z-20 flex h-[52px] items-center justify-center gap-2 border-b border-[var(--border)] bg-[var(--bg-page)]/92 px-4 backdrop-blur-sm">
+          <button onClick={() => setDrawerOpen(true)} aria-label="打开菜单"
+            className="absolute left-3 grid h-8 w-8 place-items-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] md:hidden">
+            <Menu className="h-[18px] w-[18px]" />
+          </button>
+          <button type="button" onClick={quickSearch}
+            className="flex h-[32px] w-full max-w-[320px] items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 text-left text-[12px] text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]">
+            <Search className="h-[13px] w-[13px] shrink-0" />
+            <span className="min-w-0 flex-1 truncate">搜索电影、剧集、资源</span>
+            <kbd className="hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-block">Ctrl K</kbd>
+          </button>
         </header>
 
-        <nav className="flex gap-1.5 overflow-x-auto border-b border-[#2A2542] bg-[#0B0A14] px-4 py-2 lg:hidden">
-          {nav.map(n => <NavLink key={n.to} to={n.to}
-            className={({ isActive }) => `flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs ${isActive ? 'border-b-2 border-[#A09DEE] bg-[#A09DEE]/15 text-[#D6D3FB]' : 'text-[#B7B1D4]'}`}>
-            <n.icon className="h-3.5 w-3.5" />{n.label}
-          </NavLink>)}
-        </nav>
-
-        <main className="flex-1 p-5 lg:p-8">
-          {/* 仅搜索页保持挂载以保留筛选条件与结果；其余页面切换即卸载，释放轮询与订阅 */}
+        <main className="mx-auto w-full max-w-[1440px] flex-1">
+          {/* 搜索页常驻挂载以保留筛选条件与结果；其余页面切换即卸载 */}
           <div style={{ display: loc.pathname === '/search' ? undefined : 'none' }}>
-            <SearchPage />
+            <SearchPage focusTick={focusTick} />
           </div>
-          {loc.pathname === '/library' && <MediaLibraryPage />}
-          {loc.pathname === '/channels' && <ChannelsPage />}
-          {loc.pathname === '/drives' && <DrivesPage />}
-          {loc.pathname === '/jobs' && <JobsPage tick={tick} />}
-          {loc.pathname === '/logs' && <LogsPage tick={tick} />}
-          {loc.pathname === '/settings' && <SettingsPage onToast={onToast} />}
+          {renderPage(loc.pathname)}
         </main>
       </div>
 
       {toast && (
-        <div role="status" aria-live="polite" className={`fixed bottom-6 right-6 z-50 flex max-w-md items-center gap-2 rounded-[10px] border bg-[#141224] px-4 py-3 text-sm shadow-[0_8px_28px_rgba(0,0,0,0.35)] ${
-          toast.kind === 'err' ? 'border-[#F08AA0]/30 text-[#F08AA0]' : 'border-[#63D6A8]/30 text-[#63D6A8]'
+        <div role="status" aria-live="polite" className={`fixed bottom-5 right-5 z-[60] flex max-w-md items-center gap-2 rounded-[10px] border bg-[var(--surface)] px-3.5 py-2.5 text-[12px] shadow-[var(--shadow-2)] ${
+          toast.kind === 'err' ? 'border-[var(--danger)]/25 text-[var(--danger)]' : 'border-[var(--border)] text-[var(--ink)]'
         }`}>
-          {toast.kind === 'err' ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
-          <span className="text-[#EFEDFC]">{toast.text}</span>
+          {toast.kind === 'err' ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />}
+          <span className="min-w-0 flex-1">{toast.text}</span>
+          <button type="button" onClick={onDismissToast} aria-label="关闭通知"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] opacity-60 transition hover:bg-[var(--surface-hover)] hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
     </div>

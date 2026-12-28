@@ -1,17 +1,77 @@
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+
+let scrollLockCount = 0;
+let prevOverflow = '';
+function lockScroll() {
+  if (scrollLockCount++ === 0) {
+    prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+}
+function unlockScroll() {
+  if (--scrollLockCount === 0) document.body.style.overflow = prevOverflow;
+}
+
+/**
+ * 统一弹层：挂载到 document.body，彻底避免任何祖先 transform / backdrop-filter
+ * 影响 position:fixed 的视口定位；附带 Esc 关闭、背景滚动锁定与语义角色。
+ */
+export function Modal({ onClose, label, className = '', children }: {
+  onClose: () => void;
+  label: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    lockScroll();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unlockScroll();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center modal-scrim scrim-enter p-4" onMouseDown={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={label}
+        className={`panel modal-enter relative flex max-h-[88vh] w-full flex-col overflow-hidden shadow-[var(--shadow-3)] ${className}`}
+        onMouseDown={e => e.stopPropagation()}>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function Empty({ text }: { text: string }) {
-  return <div className="grid h-28 place-items-center rounded-xl border border-dashed border-[#38325A] text-xs text-[#8A83AC]">{text}</div>;
+  return (
+    <div className="flex min-h-[132px] flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] px-6 py-8 text-center">
+      <span className="h-1.5 w-1.5 rounded-full bg-[var(--border-strong)]" />
+      <span className="text-[13px] text-[var(--text-muted)]">{text}</span>
+    </div>
+  );
 }
 
 export function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
-    queued: 'border-[#9A96BC]/30 bg-[#9A96BC]/12 text-[#9A96BC]',
-    running: 'border-[#7BCDE8]/30 bg-[#7BCDE8]/12 text-[#7BCDE8]',
-    completed: 'border-[#63D6A8]/30 bg-[#63D6A8]/12 text-[#63D6A8]',
-    failed: 'border-[#F08AA0]/30 bg-[#F08AA0]/12 text-[#F08AA0]',
-    interrupted: 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]',
-    ok: 'border-[#7BCDE8]/30 bg-[#7BCDE8]/12 text-[#7BCDE8]',
-    expired: 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]',
-    unknown: 'border-[#9A96BC]/30 bg-[#9A96BC]/12 text-[#9A96BC]',
+    queued: 'border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-secondary)]',
+    running: 'border-[var(--info)]/20 bg-[var(--info-bg)] text-[var(--info)]',
+    completed: 'border-[var(--success)]/20 bg-[var(--success-bg)] text-[var(--success)]',
+    failed: 'border-[var(--danger)]/20 bg-[var(--danger-bg)] text-[var(--danger)]',
+    interrupted: 'border-[var(--warning)]/20 bg-[var(--warning-bg)] text-[var(--warning)]',
+    ok: 'border-[var(--success)]/20 bg-[var(--success-bg)] text-[var(--success)]',
+    expired: 'border-[var(--warning)]/20 bg-[var(--warning-bg)] text-[var(--warning)]',
+    unknown: 'border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-secondary)]',
   };
   const label: Record<string, string> = {
     queued: '排队中', running: '进行中', completed: '已完成', failed: '失败',

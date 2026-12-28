@@ -1,9 +1,10 @@
 import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import {
-  AlertCircle, Check, Copy, FolderTree, Globe, KeyRound, Link2, Lock,
-  RefreshCw, RotateCcw, Server, ShieldAlert, Sparkles,
+  AlertCircle, Check, Copy, Download, Globe, KeyRound, Link2, Lock,
+  RefreshCw, RotateCcw, Server, ShieldAlert,
 } from 'lucide-react';
 import { get, post, put, setToken } from '../lib/api';
+
 
 const PRESET_LABELS: Record<string, string> = {
   standard: '标准点号（默认）',
@@ -24,7 +25,9 @@ const LOCAL_MAPPINGS = [
 
 type SaveState = 'saved' | 'saving' | 'error';
 
-export default function SettingsPage({ onToast }: { onToast?: (msg: string, kind?: 'ok' | 'err') => void }) {
+export default function SettingsPage({ onToast }: {
+  onToast?: (msg: string, kind?: 'ok' | 'err') => void;
+}) {
   const [s, setS] = useState<any>(null);
   const [msg, setMsg] = useState<{ text: string; ok: boolean }>({ text: '', ok: true });
   const [saveState, setSaveState] = useState<SaveState>('saved');
@@ -37,6 +40,7 @@ export default function SettingsPage({ onToast }: { onToast?: (msg: string, kind
   const [serviceInfo, setServiceInfo] = useState<any>(null);
   const [copiedService, setCopiedService] = useState(false);
   const [resettingToken, setResettingToken] = useState(false);
+  const [showBaseUrl, setShowBaseUrl] = useState(false);
 
   // 自动保存防抖与版本控制：避免逐字提交，也避免慢响应覆盖新输入
   const initialized = useRef(false);
@@ -102,9 +106,20 @@ export default function SettingsPage({ onToast }: { onToast?: (msg: string, kind
     onToast?.(text, ok ? 'ok' : 'err');
   };
 
+  const exportConfig = () => {
+    if (!s) return;
+    const blob = new Blob([JSON.stringify(s, null, 2)], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'panshelve-settings.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    notice('配置已导出，文件含密钥信息，请妥善保管');
+  };
+
   const copyServiceUrl = async () => {
     const url = serviceInfo?.playlistUrl;
-    if (!url) return;
+    if (!url || s?.strm?.enabled === false) return;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedService(true);
@@ -151,8 +166,6 @@ export default function SettingsPage({ onToast }: { onToast?: (msg: string, kind
     } catch (err: any) { notice(err.message || '修改失败', false); }
   };
 
-  if (!s) return <div className="panel p-8 text-center text-sm text-[#8A83AC]">加载中...</div>;
-
   const upd = (path: string, value: any) => {
     setS((prev: any) => {
       const next = structuredClone(prev);
@@ -176,189 +189,238 @@ export default function SettingsPage({ onToast }: { onToast?: (msg: string, kind
   };
 
   const resetPaths = () => setS((prev: any) => ({ ...prev, paths: { ...DEFAULT_PATHS } }));
-
   const mappingPreview = (local: string, example: string) => `${local.replace(/\/+$/, '')}/${example}`;
 
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2A2542] bg-[#141224] px-4 py-2.5 text-xs">
-        <span className="text-[#B7B1D4]">所有设置修改后自动保存并即时生效，无需点击保存按钮</span>
-        <span className={`inline-flex items-center gap-1.5 ${
-          saveState === 'error' ? 'text-[#F08AA0]' : saveState === 'saving' ? 'text-[#E6B86B]' : 'text-[#63D6A8]'
-        }`}>
-          {saveState === 'saving' ? <><RefreshCw className="h-3.5 w-3.5 animate-spin" /> 自动保存中...</>
-            : saveState === 'error' ? <><AlertCircle className="h-3.5 w-3.5" /> 保存失败，请重试修改</>
-              : <><Check className="h-3.5 w-3.5" /> 已同步</>}
-        </span>
+  const header = (
+    <div className="flex flex-wrap items-end justify-between gap-3 pb-5">
+      <div>
+        <h1 className="text-[25px] font-bold tracking-[-0.035em] text-[var(--ink)]">系统设置</h1>
+        <p className="mt-1 text-[12px] text-[var(--text-muted)]">所有修改在 0.65 秒后自动保存并即时生效，无需手动提交</p>
       </div>
-      {msg.text && <div className={`rounded-xl border px-4 py-2.5 text-xs ${msg.ok ? 'border-[#63D6A8]/30 bg-[#63D6A8]/10 text-[#63D6A8]' : 'border-[#F08AA0]/30 bg-[#F08AA0]/12 text-[#F08AA0]'}`}>
-        {msg.ok ? <Check className="mr-1.5 inline h-3.5 w-3.5" /> : <Server className="mr-1.5 inline h-3.5 w-3.5" />}{msg.text}
-      </div>}
+      <div className="flex items-center gap-2">
+        <span className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium ${
+          saveState === 'error' ? 'bg-[var(--danger-bg)] text-[var(--danger)]'
+            : saveState === 'saving' ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
+              : 'bg-[var(--success-bg)] text-[var(--success)]'
+        }`}>
+          {saveState === 'saving' ? <><RefreshCw className="h-3 w-3 animate-spin" /> 保存中</>
+            : saveState === 'error' ? <><AlertCircle className="h-3 w-3" /> 保存失败</>
+              : <><Check className="h-3 w-3" /> 已同步</>}
+        </span>
+        <button type="button" className="btn-ghost h-8 px-3 py-0 text-xs" onClick={exportConfig} disabled={!s}>
+          <Download className="h-3.5 w-3.5" /> 导出配置
+        </button>
+      </div>
+    </div>
+  );
 
-      <Section title="元数据刮削" icon={KeyRound} desc="电影、剧集的标题、年份、季集、海报与评分统一取自 TMDB">
-        <div className="grid gap-4 md:grid-cols-3">
-          <Field label="TMDB API Key"><input className="input" type="password" placeholder="在 themoviedb.org 申请" value={s.tmdb.apiKey} onChange={e => upd('tmdb.apiKey', e.target.value)} /></Field>
-          <Field label="TMDB 语言"><input className="input" value={s.tmdb.language} onChange={e => upd('tmdb.language', e.target.value)} /></Field>
-          <Field label="TMDB 地区"><input className="input" value={s.tmdb.region} onChange={e => upd('tmdb.region', e.target.value)} /></Field>
+
+  if (!s) return (
+    <div className="enter-1 mx-auto w-full max-w-[1280px] px-4 py-7 sm:px-6">
+      {header}
+      <div className="panel grid h-40 place-items-center text-sm text-[var(--text-muted)]">正在加载配置…</div>
+    </div>
+  );
+
+  return (
+    <div className="enter-1 mx-auto w-full max-w-[1280px] px-4 pb-12 pt-7 sm:px-6">
+      {header}
+      <div className="space-y-5">
+      {msg.text && (
+        <div className={`notice ${msg.ok ? 'notice-ok' : 'notice-err'}`}>
+          {msg.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <Server className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+          <span>{msg.text}</span>
         </div>
-        <p className="mt-3 text-[11px] text-[#8A83AC]">作品目录按 Jellyfin 规范自动创建在媒体根目录下（默认 <code className="font-mono">PanShelve/movies</code> 与 <code className="font-mono">PanShelve/tv</code>），媒体库扫描与转存归位使用同一路径；可在下方「媒体根目录与本地映射」自定义，无需配置本地媒体库路径。</p>
-      </Section>
+      )}
 
-      <Section title="媒体根目录与本地映射" icon={FolderTree} desc="网盘目录用于转存归位与媒体库扫描；本地目录用于媒体库详情「保存到本地」，按网盘原目录结构与文件名下载真实媒体文件，并在任务管理中实时跟踪下载进度。">
-        <div className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            {LOCAL_MAPPINGS.map(m => {
-              const cloud = s.paths?.[m.cloudKey] ?? m.defaultCloud;
-              const local = s.paths?.[m.localKey] ?? '';
-              return (
-                <div key={m.key} className="rounded-xl border border-[#38325A] bg-[#1D1A31] p-4">
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#EFEDFC]">
-                    <span className="grid h-6 w-6 place-items-center rounded-lg bg-[#A09DEE]/15 text-[11px] text-[#D6D3FB]">{m.label}</span>
-                    目录映射
-                  </div>
-                  <Field label={`网盘${m.label}根目录`}>
-                    <input className="input font-mono tabular-nums text-xs" placeholder={m.defaultCloud} value={cloud}
-                      onChange={e => up(m.cloudKey, e.target.value)} />
-                    <p className="mt-1 text-[11px] text-[#8A83AC]">默认 <span className="font-mono">{m.defaultCloud}</span>，支持多级目录</p>
-                  </Field>
-                  <div className="my-2 flex items-center gap-2 text-[11px] text-[#A09DEE]">
-                    <span className="h-px flex-1 bg-[#38325A]" /> ↓ 映射到本地地址 <span className="h-px flex-1 bg-[#38325A]" />
-                  </div>
-                  <Field label={`本地${m.label}根目录（可选）`}>
-                    <input className="input font-mono tabular-nums text-xs" placeholder={m.placeholder} value={local}
-                      onChange={e => up(m.localKey, e.target.value)} />
-                    <p className="mt-1 text-[11px] text-[#8A83AC]">留空则不启用本地保存；支持 POSIX / Windows 绝对路径</p>
-                  </Field>
-                  {local.trim() && (
-                    <div className="mt-2 truncate rounded-lg border border-[#2A2542] bg-[#100E1D] px-2.5 py-1.5 text-[11px] text-[#8A83AC]"
-                      title={mappingPreview(local, m.example)}>
-                      示例：<span className="font-mono tabular-nums text-[#D6D3FB]">{mappingPreview(local, m.example)}</span>
+        <Section title="管理员密码" desc="首次使用默认密码登录后建议立即修改；修改后所有旧登录会话立即失效">
+          <form onSubmit={changePass} className="flex flex-wrap items-end gap-3">
+            <Field label="原密码"><input className="input w-56" type="password" placeholder="请输入当前密码" value={oldPass} onChange={e => setOldPass(e.target.value)} required /></Field>
+            <Field label="新密码"><input className="input w-56" type="password" placeholder="至少 6 位" value={newPass} onChange={e => setNewPass(e.target.value)} required /></Field>
+            <button type="submit" className="btn-primary"><Lock className="h-3.5 w-3.5" /> 修改密码</button>
+          </form>
+        </Section>
+
+          <Section title="元数据刮削" desc="电影、剧集的标题、年份、季集、海报与评分统一取自 TMDB">
+            <div className="grid gap-4 md:grid-cols-3">
+              <Field label="TMDB API Key"><input className="input" type="password" placeholder="在 themoviedb.org 申请" value={s.tmdb.apiKey} onChange={e => upd('tmdb.apiKey', e.target.value)} /></Field>
+              <Field label="TMDB 语言"><input className="input" value={s.tmdb.language} onChange={e => upd('tmdb.language', e.target.value)} /></Field>
+              <Field label="TMDB 地区"><input className="input" value={s.tmdb.region} onChange={e => upd('tmdb.region', e.target.value)} /></Field>
+            </div>
+            <p className="mt-3 text-[11px] text-[var(--text-muted)]">作品目录按 Jellyfin 规范自动创建在媒体根目录下（默认 <code className="font-mono">PanShelve/movies</code> 与 <code className="font-mono">PanShelve/tv</code>），媒体库扫描与转存归位使用同一路径；可在「媒体目录」自定义，无需配置本地媒体库路径。</p>
+          </Section>
+
+          <Section title="标准化命名模板" desc="模板仅用于文件名（扩展名自动追加）；作品目录固定按 Jellyfin 规范由 TMDB 元数据自动创建">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-[var(--text-muted)]">快速套用：</span>
+                {Object.keys(namingData?.presets || {}).map(k => (
+                  <button key={k} type="button" className="btn-ghost h-8 py-0 text-xs" onClick={() => applyPreset(k)}>
+                    {PRESET_LABELS[k] || k}
+                  </button>
+                ))}
+                {namingData?.default && (
+                  <button type="button" className="btn-ghost h-8 py-0 text-xs" onClick={() => applyPreset('standard')}>
+                    <RotateCcw className="h-3.5 w-3.5" /> 恢复默认
+                  </button>
+                )}
+              </div>
+              <div className="space-y-3">
+                {NAMING_TYPES.map(t => (
+                  <div key={t.key} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
+                    <Field label={t.label}>
+                      <input className="input font-mono tabular-nums text-xs" value={s.naming[t.key]} onChange={e => upd(`naming.${t.key}`, e.target.value)} />
+                    </Field>
+                    <div className="mt-2 truncate text-[11px] text-[var(--text-muted)]">
+                      渲染预览：<span className="font-mono tabular-nums text-[var(--brand-soft)]">{previews[t.key] || `${(s.paths?.[t.rootKey] || t.defaultRoot).replace(/^\/+|\/+$/g, '')}/...`}</span>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                  </div>
+                ))}
+              </div>
+              <div className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                支持变量：{' '}
+                <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                  {(namingData?.variables || ['{title}', '{originalTitle}', '{year}', '{tmdbId}', '{resolution}', '{source}', '{codec}', '{audio}', '{hdr}', '{season:02d}', '{episode:02d}', '{episodeTitle}']).join(' ')}
+                </span>
+                ：02d 表示补零两位（如 S01E02）；值为空的变量会自动省略对应标签。目录层级不受模板影响。
+              </div>
+            </div>
+          </Section>
+
+        <Section title="媒体根目录与本地映射" desc="网盘目录用于转存归位与媒体库扫描；本地目录用于媒体库详情「保存到本地」，按网盘原结构与文件名下载">
+          <div className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              {LOCAL_MAPPINGS.map(m => {
+                const cloud = s.paths?.[m.cloudKey] ?? m.defaultCloud;
+                const local = s.paths?.[m.localKey] ?? '';
+                return (
+                  <div key={m.key} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+                    <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-[var(--brand-pale)] text-[11px] text-[var(--brand-soft)]">{m.label}</span>
+                      目录映射
+                    </div>
+                    <Field label={`网盘${m.label}根目录`}>
+                      <input className="input font-mono tabular-nums text-xs" placeholder={m.defaultCloud} value={cloud}
+                        onChange={e => up(m.cloudKey, e.target.value)} />
+                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">默认 <span className="font-mono">{m.defaultCloud}</span>，支持多级目录</p>
+                    </Field>
+                    <div className="my-2 flex items-center gap-2 text-[11px] text-[var(--brand)]">
+                      <span className="h-px flex-1 bg-[var(--border)]" /> ↓ 映射到本地地址 <span className="h-px flex-1 bg-[var(--border)]" />
+                    </div>
+                    <Field label={`本地${m.label}根目录（可选）`}>
+                      <input className="input font-mono tabular-nums text-xs" placeholder={m.placeholder} value={local}
+                        onChange={e => up(m.localKey, e.target.value)} />
+                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">留空则不启用本地保存；支持 POSIX / Windows 绝对路径</p>
+                    </Field>
+                    {local.trim() && (
+                      <div className="mt-2 truncate rounded-[8px] border border-[var(--border)] bg-[var(--input)] px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]"
+                        title={mappingPreview(local, m.example)}>
+                        示例：<span className="font-mono tabular-nums text-[var(--brand-soft)]">{mappingPreview(local, m.example)}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+              <span>网盘暂存目录自动取两者共同父目录下的 <span className="font-mono">temp</span>（默认 <span className="font-mono">/PanShelve/temp</span>）；本地目录需运行 PanShelve 的主机可写，Docker 需挂载对应卷。已归档媒体不会因修改路径被迁移或删除。</span>
+              <button type="button" className="btn-ghost h-8 py-0 text-xs" onClick={resetPaths}>
+                <RotateCcw className="h-3.5 w-3.5" /> 恢复默认路径
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A83AC]">
-            <span>网盘暂存目录自动取两者共同父目录下的 <span className="font-mono">temp</span>（默认 <span className="font-mono">/PanShelve/temp</span>）；本地目录需运行 PanShelve 的主机/容器可写，Docker 需挂载对应卷。已归档媒体与本地 strm 均不会因修改路径被迁移或删除。</span>
-            <button type="button" className="btn-ghost py-1 text-xs" onClick={resetPaths}>
-              <RotateCcw className="h-3.5 w-3.5" /> 恢复默认路径
+        </Section>
+
+        <Section title="strm 常驻服务" desc="提供一个长期稳定的对外服务地址，添加到 Emby / Jellyfin 后媒体库更新自动生效，无需重复导出 .strm 文件">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <input type="checkbox" checked={s.strm?.enabled !== false} onChange={e => upd('strm.enabled', e.target.checked)} />
+            启用 strm 常驻服务（关闭后下方地址立即停止访问）
+          </label>
+
+          <div className={`mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <Link2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <span className="text-[13px] font-semibold text-[var(--ink)]">长期对外服务地址</span>
+              <span className="chip bg-[var(--brand-pale)] text-[var(--text-secondary)]">供 Emby / Jellyfin 使用</span>
+            </div>
+            <p className="mb-2.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              复制这一个地址，添加到「直播 TV → 播放列表 / M3U」即可；服务端实时换取网盘直链并支持拖动进度条。
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                className="input font-mono tabular-nums text-[12px] text-[var(--info-soft)]"
+                readOnly
+                aria-label="长期对外服务地址"
+                value={s.strm?.enabled === false ? '服务已关闭，请先在上方启用' : (serviceInfo?.playlistUrl || '正在获取服务地址…')}
+              />
+              <button
+                type="button"
+                className="btn-primary shrink-0"
+                disabled={!serviceInfo?.playlistUrl || s.strm?.enabled === false}
+                onClick={copyServiceUrl}
+              >
+                {copiedService ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedService ? '已复制' : '复制地址'}
+              </button>
+            </div>
+          </div>
+
+          <div className="notice notice-warn mt-3">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>该地址含访问令牌，无需登录即可播放全部片库，请勿公开分享；重置令牌后旧地址立即失效。</span>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-ghost h-8 py-0 text-xs" disabled={resettingToken || !serviceInfo?.playlistToken} onClick={resetPlaylistToken}>
+              <KeyRound className="h-3.5 w-3.5" /> {resettingToken ? '重置中...' : '重置访问令牌'}
+            </button>
+            <button type="button" className="btn-ghost h-8 py-0 text-xs" aria-expanded={showBaseUrl} onClick={() => setShowBaseUrl(v => !v)}>
+              <Globe className="h-3.5 w-3.5" /> 自定义访问域名
             </button>
           </div>
-        </div>
-      </Section>
 
-      <Section title="标准化命名模板" icon={Sparkles} desc="模板仅用于文件名（扩展名由系统自动追加）；作品目录固定按 Jellyfin 规范由 TMDB 元数据自动创建在上方配置的根目录下：电影 {title} ({year})/、剧集 {title} ({year})/Season XX/。默认文件名：电影 {title}.{year}.{resolution}，剧集 {title}.{resolution}.S{season:02d}E{episode:02d}；未命中 TMDB 时文件暂存待整理目录。">
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-[#8A83AC]">快速套用：</span>
-            {Object.keys(namingData?.presets || {}).map(k => (
-              <button key={k} type="button" className="btn-ghost py-1 text-xs" onClick={() => applyPreset(k)}>
-                {PRESET_LABELS[k] || k}
-              </button>
-            ))}
-            {namingData?.default && (
-              <button type="button" className="btn-ghost py-1 text-xs" onClick={() => applyPreset('standard')}>
-                <RotateCcw className="h-3.5 w-3.5" /> 恢复默认
-              </button>
-            )}
-          </div>
-          <div className="space-y-3">
-            {NAMING_TYPES.map(t => (
-              <div key={t.key} className="rounded-xl border border-[#38325A] bg-[#1D1A31] p-3">
-                <Field label={t.label}>
-                  <input className="input font-mono tabular-nums text-xs" value={s.naming[t.key]} onChange={e => upd(`naming.${t.key}`, e.target.value)} />
-                </Field>
-                <div className="mt-2 truncate text-[11px] text-[#8A83AC]">
-                  渲染预览：<span className="font-mono tabular-nums text-[#D6D3FB]">{previews[t.key] || `${(s.paths?.[t.rootKey] || t.defaultRoot).replace(/^\/+|\/+$/g, '')}/...`}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="text-[11px] leading-relaxed text-[#8A83AC]">
-            支持变量：{' '}
-            <span className="font-mono tabular-nums text-[#B7B1D4]">
-              {(namingData?.variables || ['{title}', '{originalTitle}', '{year}', '{tmdbId}', '{resolution}', '{source}', '{codec}', '{audio}', '{hdr}', '{season:02d}', '{episode:02d}', '{episodeTitle}']).join(' ')}
-            </span>
-            ：02d 表示补零两位（如 S01E02）；值为空的变量会自动省略对应标签。目录层级不受模板影响，始终按 Jellyfin 规范创建。
-          </div>
-        </div>
-      </Section>
-
-      <Section title="strm 常驻服务" icon={Link2} desc="提供长期可访问的播放服务地址，Emby / Jellyfin 直接读取，媒体库更新自动生效，无需重复导出 .strm 文件">
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-[#B7B1D4]">
-          <input type="checkbox" checked={s.strm?.enabled !== false} onChange={e => upd('strm.enabled', e.target.checked)} className="accent-[#A09DEE]" />
-          启用 strm 常驻服务（关闭后所有 strm 播放与播放列表地址立即停止访问）
-        </label>
-        <div className="mt-3 grid gap-4 md:grid-cols-2">
-          <Field label="对外服务地址（自动保存后生效）">
-            <input className="input" placeholder="留空自动按访问地址推导，如 http://192.168.1.10:8099"
-              value={s.strm?.baseUrl || ''} onChange={e => upd('strm.baseUrl', e.target.value)} />
-          </Field>
-          <Field label="长期播放列表地址（供 Emby / Jellyfin 使用）">
-            <div className="flex gap-2">
-              <input className="input font-mono tabular-nums text-[11px]" readOnly value={serviceInfo?.playlistUrl || ''} />
-              <button type="button" className="btn-ghost shrink-0 py-2 text-xs" onClick={copyServiceUrl}>
-                {copiedService ? <Check className="h-3.5 w-3.5 text-[#63D6A8]" /> : <Copy className="h-3.5 w-3.5" />} 复制
-              </button>
+          {showBaseUrl && (
+            <div className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+              <Field label="自定义对外服务地址（可选）">
+                <input className="input" placeholder="留空自动按当前访问地址推导，如 http://192.168.1.10:8099"
+                  value={s.strm?.baseUrl || ''} onChange={e => upd('strm.baseUrl', e.target.value)} />
+              </Field>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                Docker 或反向代理部署时，若上方地址显示为 127.0.0.1 / 容器内网地址，在此填写播放器实际可访问的地址；自动保存后上方地址随即更新。
+              </p>
             </div>
-          </Field>
-        </div>
-        <div className="mt-3 grid gap-2 md:grid-cols-2">
-          {[serviceInfo?.treeUrl, serviceInfo?.serviceUrl].filter(Boolean).map(u => (
-            <div key={u} className="rounded-xl border border-[#2A2542] bg-[#100E1D] px-3 py-2">
-              <code className="block truncate font-mono tabular-nums text-[11px] text-[#8CD9EE]">{u}</code>
-            </div>
-          ))}
-        </div>
-        <div className="mt-3 flex items-center gap-2 rounded-[10px] border border-[#E6B86B]/30 bg-[#E6B86B]/12 px-3 py-2 text-[11px] leading-relaxed text-[#E6B86B]">
-          <ShieldAlert className="h-4 w-4 shrink-0" />
-          <span>播放列表地址含访问令牌，无需登录即可播放全部片库，请勿公开分享；修改「对外服务地址」后自动保存，下方地址随即更新。</span>
-        </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-[#8A83AC]">将播放列表地址添加到 Emby / Jellyfin（「直播 TV → 播放列表 / M3U」），服务端按签名实时换取网盘直链并支持拖动进度条。</span>
-          <button type="button" className="btn-ghost py-1 text-xs" disabled={resettingToken} onClick={resetPlaylistToken}>
-            <RefreshCw className="h-3.5 w-3.5" /> {resettingToken ? '重置中...' : '重置访问令牌'}
-          </button>
-        </div>
-      </Section>
+          )}
+        </Section>
 
-      <Section title="网络与自动化" icon={Globe} desc="Telegram / TMDB 在国内 NAS 通常需要代理">
-        <div className="grid gap-4 md:grid-cols-3">
-          <Field label="代理地址（http / socks5）"><input className="input" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
-          <Field label="频道扫描 Cron"><input className="input" value={s.scheduler.scanCron} onChange={e => upd('scheduler.scanCron', e.target.value)} /></Field>
-          <Field label="自愈检查 Cron"><input className="input" value={s.scheduler.selfHealCron} onChange={e => upd('scheduler.selfHealCron', e.target.value)} /></Field>
-          <Field label="网盘转存并发"><input className="input" type="number" min={1} max={8} value={s.scheduler.maxConcurrentDownloads} onChange={e => upd('scheduler.maxConcurrentDownloads', Number(e.target.value))} /></Field>
-          <Field label="自动重选次数上限"><input className="input" type="number" min={0} max={20} value={s.scheduler.autoRetryLimit} onChange={e => upd('scheduler.autoRetryLimit', Number(e.target.value))} /></Field>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-6 text-xs text-[#B7B1D4]">
-          <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.proxy.enabled} onChange={e => upd('proxy.enabled', e.target.checked)} className="accent-[#A09DEE]" /> 启用全局代理</label>
-          <button type="button" className="btn-ghost py-1 text-xs" onClick={testProxy} disabled={testing}>
-            <Globe className="h-3.5 w-3.5" /> {testing ? '测试中...' : '测试 Telegram 连接'}
-          </button>
-          <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.scheduler.enabled} onChange={e => upd('scheduler.enabled', e.target.checked)} className="accent-[#A09DEE]" /> 启用定时任务</label>
-        </div>
-        <p className="mt-2 text-[11px] text-[#8A83AC]">「测试 Telegram 连接」直接使用当前表单填写的代理临时试连，无需等待自动保存；「自动重选次数上限」同时决定任务页失败任务可手动重试的次数。</p>
-        {proxyMsg && <div role="status" className="mt-3 rounded-[10px] border border-[#42BCDC]/30 bg-[#42BCDC]/10 px-3 py-2 text-xs text-[#8CD9EE]">{proxyMsg}</div>}
-      </Section>
-
-      <Section title="修改管理员密码" icon={Lock} desc="首次使用默认密码登录后建议立即修改">
-        <form onSubmit={changePass} className="flex flex-wrap gap-3">
-          <input className="input w-60" type="password" placeholder="原密码" value={oldPass} onChange={e => setOldPass(e.target.value)} required />
-          <input className="input w-60" type="password" placeholder="新密码（至少 6 位）" value={newPass} onChange={e => setNewPass(e.target.value)} required />
-          <button type="submit" className="btn-ghost"><Lock className="h-4 w-4" /> 修改密码</button>
-        </form>
-      </Section>
+        <Section title="网络与自动化" desc="Telegram / TMDB 在国内 NAS 通常需要代理">
+          <div className="grid gap-4 md:grid-cols-3">
+            <Field label="代理地址（http / socks5）"><input className="input" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
+            <Field label="频道扫描 Cron"><input className="input" value={s.scheduler.scanCron} onChange={e => upd('scheduler.scanCron', e.target.value)} /></Field>
+            <Field label="自愈检查 Cron"><input className="input" value={s.scheduler.selfHealCron} onChange={e => upd('scheduler.selfHealCron', e.target.value)} /></Field>
+            <Field label="网盘转存并发"><input className="input" type="number" min={1} max={8} value={s.scheduler.maxConcurrentDownloads} onChange={e => upd('scheduler.maxConcurrentDownloads', Number(e.target.value))} /></Field>
+            <Field label="自动重选次数上限"><input className="input" type="number" min={0} max={20} value={s.scheduler.autoRetryLimit} onChange={e => upd('scheduler.autoRetryLimit', Number(e.target.value))} /></Field>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-6 text-xs text-[var(--text-secondary)]">
+            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.proxy.enabled} onChange={e => upd('proxy.enabled', e.target.checked)} /> 启用全局代理</label>
+            <button type="button" className="btn-ghost h-8 py-0 text-xs" onClick={testProxy} disabled={testing}>
+              <Globe className="h-3.5 w-3.5" /> {testing ? '测试中...' : '测试 Telegram 连接'}
+            </button>
+            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.scheduler.enabled} onChange={e => upd('scheduler.enabled', e.target.checked)} /> 启用定时任务</label>
+          </div>
+          <p className="mt-2 text-[11px] text-[var(--text-muted)]">「测试 Telegram 连接」直接使用当前表单填写的代理临时试连，无需等待自动保存；「自动重选次数上限」同时决定任务页失败任务可手动重试的次数。</p>
+          {proxyMsg && <div role="status" className="notice notice-info mt-3">{proxyMsg}</div>}
+        </Section>
+      </div>
     </div>
   );
 }
 
-function Section({ title, icon: Icon, desc, children }: any) {
+function Section({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
   return (
     <section className="panel p-5">
-      <div className="mb-4 flex items-center gap-3">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#24203A] text-[#A09DEE]"><Icon className="h-4 w-4" /></div>
-        <div><h2 className="font-semibold">{title}</h2><p className="text-[11px] text-[#8A83AC]">{desc}</p></div>
+      <div className="mb-4">
+        <h3 className="text-[14px] font-semibold text-[var(--ink)]">{title}</h3>
+        {desc && <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{desc}</p>}
       </div>
       {children}
     </section>

@@ -2,10 +2,10 @@ import { Cloud } from 'lucide-react';
 
 // 与 DRIVE_META 的四色角标保持一致，并给出各网盘专属图形，避免全部退化成通用云朵图标
 const DRIVE_THEME: Record<string, { bg: string; fg: string }> = {
-  baidu: { bg: 'bg-[#7BA4FF]/15', fg: 'text-[#7BA4FF]' },
-  pan115: { bg: 'bg-[#E5A582]/15', fg: 'text-[#E5A582]' },
-  quark: { bg: 'bg-[#A09DEE]/15', fg: 'text-[#A09DEE]' },
-  aliyun: { bg: 'bg-[#42BCDC]/15', fg: 'text-[#42BCDC]' },
+  baidu: { bg: 'bg-[var(--drive-baidu)]/15', fg: 'text-[var(--drive-baidu)]' },
+  pan115: { bg: 'bg-[var(--drive-115)]/15', fg: 'text-[var(--drive-115)]' },
+  quark: { bg: 'bg-[var(--brand)]/15', fg: 'text-[var(--brand)]' },
+  aliyun: { bg: 'bg-[var(--info)]/15', fg: 'text-[var(--info)]' },
 };
 
 function DriveGlyph({ type }: { type: string }) {
@@ -59,9 +59,9 @@ export function DriveIcon({ type, className = 'h-10 w-10', bare = false }: {
   bare?: boolean;
 }) {
   if (bare) return <DriveGlyph type={type} />;
-  const theme = DRIVE_THEME[type] || { bg: 'bg-[#24203A]', fg: 'text-[#8A83AC]' };
+  const theme = DRIVE_THEME[type] || { bg: 'bg-[var(--surface-hover)]', fg: 'text-[var(--text-muted)]' };
   return (
-    <span className={`grid shrink-0 place-items-center rounded-xl ${theme.bg} ${theme.fg} ${className}`} aria-hidden="true">
+    <span className={`grid shrink-0 place-items-center rounded-[10px] ${theme.bg} ${theme.fg} ${className}`} aria-hidden="true">
       <DriveGlyph type={type} />
     </span>
   );

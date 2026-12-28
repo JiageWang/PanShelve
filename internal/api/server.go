@@ -72,6 +72,7 @@ func NewHandler(staticFS fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/jobs/preview", guard(handleJobPreview))
 	mux.HandleFunc("POST /api/jobs/{id}/retry", guard(handleRetryJob))
 	mux.HandleFunc("POST /api/jobs/{id}/resume", guard(handleResumeJob))
+	mux.HandleFunc("POST /api/jobs/{id}/pause", guard(handlePauseJob))
 	mux.HandleFunc("DELETE /api/jobs/{id}", guard(handleDeleteJob))
 
 	mux.HandleFunc("GET /api/medialib", guard(handleListMediaLibrary))

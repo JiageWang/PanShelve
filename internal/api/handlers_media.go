@@ -428,6 +428,16 @@ func handleResumeJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, job)
 }
 
+func handlePauseJob(w http.ResponseWriter, r *http.Request) {
+	// 暂停运行中的任务，保留已下载的文件与进度，供后续断点续传。
+	job, err := pipeline.PauseJob(pathID(r))
+	if err != nil {
+		errResponse(w, err)
+		return
+	}
+	writeJSON(w, 200, job)
+}
+
 func handleDeleteJob(w http.ResponseWriter, r *http.Request) {
 	// 删除任务并同步删除网盘对应文件与目录。
 	if err := pipeline.DeleteJob(pathID(r)); err != nil {

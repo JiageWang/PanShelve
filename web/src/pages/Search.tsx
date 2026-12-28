@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, ChevronUp, CloudDownload, ExternalLink, Film, Filter, Info, Link2, RotateCcw, Search, Sparkles, Square, Tv, X } from 'lucide-react';
 import { DRIVE_META, formatBytes, get, post } from '../lib/api';
-import { Empty } from '../lib/ui';
+import { Empty, Modal } from '../lib/ui';
 
 // 前端访问兜底超时（后端在线抓取整体超时为 60 秒，会先返回部分结果与超时提示；
 // 兜底需略大于后端超时，避免后端尚未返回部分结果就被前端提前中断）
@@ -42,7 +42,8 @@ function linkKey(r: any): string {
   return `${drive}:${code}`;
 }
 
-export default function SearchPage() {
+export default function SearchPage({ focusTick = 0 }: { focusTick?: number }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [keyword, setKeyword] = useState('');
   const [online, setOnline] = useState(true);
   const [items, setItems] = useState<any[]>([]);
@@ -207,6 +208,7 @@ export default function SearchPage() {
 
   // 进入搜索页不自动发起搜索，仅卸载时中断可能正在进行的请求
   useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => { if (focusTick > 0) inputRef.current?.focus(); }, [focusTick]);
 
   // 前端同步过滤，切换条件无需重新抓取在线频道
   const visible = useMemo(() => {
@@ -372,48 +374,52 @@ export default function SearchPage() {
   const chip = (active: boolean, onClick: () => void, children: React.ReactNode) => (
     <button key={String(children)} type="button" aria-pressed={active} onClick={onClick}
       className={`chip border px-2.5 py-1 text-[11px] transition duration-150 ${active
-        ? 'border-[#A09DEE]/60 bg-[#A09DEE]/15 text-[#D6D3FB]'
-        : 'border-[#38325A] bg-[#100E1D] text-[#8A83AC] hover:border-[#4B4472] hover:text-[#EFEDFC]'}`}>
+        ? 'border-[var(--ink)] bg-[var(--ink)] text-white'
+        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]'}`}>
       {children}
     </button>
   );
 
   return (
-    <div className="space-y-5">
-      <div className="panel p-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-[#8A83AC]" />
-            <input className="input pl-10" placeholder="搜索电影、剧集名称或发行标签，如：沙丘 2160p" value={keyword}
+    <div className="enter-1 mx-auto w-full max-w-[1280px] space-y-5 px-4 pb-12 pt-7 sm:px-6">
+      {/* 搜索框：大输入区 + 黑色主操作，减少理解成本 */}
+      <div className="panel p-3.5 sm:p-4">
+        <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--border)] bg-[var(--input)] p-1.5 shadow-[var(--shadow-1)] focus-within:border-[var(--brand)] focus-within:ring-[3px] focus-within:ring-[var(--brand)]/10 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5">
+            <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+            <input ref={inputRef} className="h-10 min-w-0 flex-1 bg-transparent text-[14px] text-[var(--ink)] outline-none placeholder:text-[var(--text-muted)]"
+              placeholder="搜索电影、剧集名称或发行标签，如：沙丘 2160p" value={keyword}
               onChange={e => setKeyword(e.target.value)} onKeyDown={e => e.key === 'Enter' && runSearch()} />
           </div>
+          {loading ? (
+            <button className="btn h-10 shrink-0 border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-4 text-[var(--danger)] hover:bg-[var(--danger)]/10" onClick={stopSearch}>
+              <Square className="h-3.5 w-3.5 fill-current" /> 停止搜索
+            </button>
+          ) : (
+            <button className="btn-primary h-10 shrink-0 px-5" onClick={() => runSearch()}>
+              <Search className="h-4 w-4" /> 搜索资源
+            </button>
+          )}
         </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-[#B7B1D4]">
-            <input type="checkbox" checked={online} onChange={e => setOnline(e.target.checked)} className="accent-[#A09DEE]" />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <input type="checkbox" checked={online} onChange={e => setOnline(e.target.checked)} />
             在线抓取频道（关闭则只查本地索引）
           </label>
           <div className="flex flex-wrap gap-2">
-            <button className="btn-ghost py-2 text-xs" aria-expanded={showFilters}
-              onClick={() => setShowFilters(!showFilters)}
+            <button className={`btn-ghost h-8 py-0 text-xs ${showFilters ? 'border-[var(--brand)]/40 bg-[var(--brand-pale)] text-[var(--brand-soft)]' : ''}`}
+              aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}
               title="搜索前可预设筛选条件，搜索后即时过滤已获取结果">
-              <Filter className="h-4 w-4" /> 筛选条件 {filterCount > 0 && <span className="rounded-full bg-[#A09DEE] px-1.5 text-[11px] font-bold text-[#15112C]">{filterCount}</span>}
+              <Filter className="h-3.5 w-3.5" /> 筛选条件 {filterCount > 0 && <span className="rounded-full bg-[var(--ink)] px-1.5 text-[10px] font-bold text-white">{filterCount}</span>}
             </button>
-            <button className="btn-ghost py-2" onClick={() => { setPasteOpen(true); setPasteErr(''); }}><Link2 className="h-4 w-4" /> 粘贴分享链接</button>
-            {loading ? (
-              <button className="btn py-2 border border-[#F08AA0]/50 bg-[#F08AA0]/15 text-[#F08AA0] hover:bg-[#F08AA0]/20" onClick={stopSearch}>
-                <Square className="h-3.5 w-3.5 fill-current" /> 停止搜索
-              </button>
-            ) : (
-              <button className="btn-primary py-2" onClick={() => runSearch()}>
-                <Search className="h-4 w-4" /> 搜索资源
-              </button>
-            )}
+            <button className="btn-ghost h-8 py-0 text-xs" onClick={() => { setPasteOpen(true); setPasteErr(''); }}>
+              <Link2 className="h-3.5 w-3.5" /> 粘贴分享链接
+            </button>
           </div>
         </div>
 
         {showFilters && (
-          <div className="mt-4 space-y-3 rounded-xl border border-[#2A2542] bg-[#100E1D]/70 p-4">
+          <div className="mt-4 space-y-3 rounded-[10px] border border-[var(--border)] bg-[var(--input)]/70 p-4">
             <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
               <div className="space-y-1.5">
                 <div className="label !mb-0">网盘类型</div>
@@ -441,28 +447,28 @@ export default function SearchPage() {
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-end gap-x-4 gap-y-3 border-t border-[#2A2542] pt-3">
-              <label className="text-[11px] text-[#8A83AC]">最低评分
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-3 border-t border-[var(--border)] pt-3">
+              <label className="text-[11px] text-[var(--text-muted)]">最低评分
                 <select className="input mt-1 py-1.5 text-xs" value={minScore} onChange={e => setMinScore(Number(e.target.value))}>
                   <option value={0}>不限</option><option value={40}>40 分以上</option>
                   <option value={60}>60 分以上</option><option value={80}>80 分以上</option>
                 </select>
               </label>
-              <label className="text-[11px] text-[#8A83AC]">最小体积
+              <label className="text-[11px] text-[var(--text-muted)]">最小体积
                 <select className="input mt-1 py-1.5 text-xs" value={minSizeMB} onChange={e => setMinSizeMB(Number(e.target.value))}>
                   <option value={0}>不限</option><option value={100}>100 MB 以上</option>
                   <option value={500}>500 MB 以上</option><option value={1024}>1 GB 以上</option>
                   <option value={4096}>4 GB 以上</option>
                 </select>
               </label>
-              <label className="text-[11px] text-[#8A83AC]">最大体积
+              <label className="text-[11px] text-[var(--text-muted)]">最大体积
                 <select className="input mt-1 py-1.5 text-xs" value={maxSizeGB} onChange={e => setMaxSizeGB(Number(e.target.value))}>
                   <option value={0}>不限</option><option value={5}>5 GB 以内</option>
                   <option value={20}>20 GB 以内</option><option value={50}>50 GB 以内</option>
                   <option value={100}>100 GB 以内</option>
                 </select>
               </label>
-              <label className="text-[11px] text-[#8A83AC]">排序方式
+              <label className="text-[11px] text-[var(--text-muted)]">排序方式
                 <select className="input mt-1 py-1.5 text-xs" value={sortBy} onChange={e => setSortBy(e.target.value)}>
                   <option value="score">匹配度</option><option value="newest">最新发布</option>
                   <option value="size_desc">体积从大到小</option><option value="size_asc">体积从小到大</option>
@@ -474,26 +480,26 @@ export default function SearchPage() {
                     <RotateCcw className="h-3.5 w-3.5" /> 重置筛选
                   </button>
                 )}
-                <span className="text-[11px] text-[#8A83AC]">搜索前可预设，结果中即时生效</span>
+                <span className="text-[11px] text-[var(--text-muted)]">搜索前可预设，结果中即时生效</span>
               </div>
             </div>
           </div>
         )}
 
-        {msg && <div role="status" className={`mt-3 flex items-center gap-2 rounded-[10px] border px-3 py-2 text-xs ${msgErr ? 'border-[#F08AA0]/30 bg-[#F08AA0]/12 text-[#F08AA0]' : timedOut ? 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]' : 'border-[#42BCDC]/30 bg-[#42BCDC]/10 text-[#8CD9EE]'}`}>{(msgErr || timedOut) ? <AlertCircle className="h-3.5 w-3.5 shrink-0" /> : <Info className="h-3.5 w-3.5 shrink-0" />}{msg}</div>}
+        {msg && <div role="status" className={`notice mt-3 ${msgErr ? 'notice-err' : timedOut ? 'notice-warn' : 'notice-info'}`}>{(msgErr || timedOut) ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />}{msg}</div>}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#8A83AC]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--text-muted)]">
         <span>{loading && (
-          <span className="mr-2 inline-flex items-center gap-1.5 text-[#D6D3FB]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#A09DEE]" />
+          <span className="mr-2 inline-flex items-center gap-1.5 text-[var(--ink)]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--brand)]" />
             实时搜索中{channelsTotal > 0 ? ` · 频道 ${channelsDone}/${channelsTotal}` : ''}
           </span>
         )}{hasResults
           ? `命中 ${visible.length} / ${items.length} 条结果`
           : '点击「筛选条件」可预设网盘、分辨率、评分、体积、HDR、语言与排序'}</span>
         {hasResults && filterCount > 0 && (
-          <button className="inline-flex items-center gap-1 text-[#A09DEE] hover:underline" onClick={resetFilters}>
+          <button className="inline-flex items-center gap-1 text-[var(--brand-soft)] hover:underline" onClick={resetFilters}>
             <X className="h-3 w-3" /> 清除全部筛选
           </button>
         )}
@@ -504,39 +510,39 @@ export default function SearchPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visible.map(r => (
-            <div key={r.id} className="panel group flex flex-col p-4 transition duration-150 hover:border-[#A09DEE]/45 hover:shadow-[0_8px_24px_rgba(0,0,0,0.32)]">
+            <div key={r.id} className="panel group flex flex-col p-4 transition duration-150 hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-1)]">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
-                  <span className="chip border border-[#A09DEE]/30 bg-[#A09DEE]/15 text-[#D6D3FB] font-bold">
+                  <span className="chip border border-[var(--ink)] bg-[var(--ink)] font-bold text-white">
                     <Sparkles className="h-3 w-3" /> {r.score} 分
                   </span>
-                  {r.tags?.resolution && <span className="chip border border-[#42BCDC]/25 bg-[#42BCDC]/10 text-[#8CD9EE]">{r.tags.resolution}</span>}
-                  {r.tags?.source && <span className="chip border border-[#38325A] bg-[#24203A] text-[#B7B1D4]">{r.tags.source}</span>}
+                  {r.tags?.resolution && <span className="chip border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)]">{r.tags.resolution}</span>}
+                  {r.tags?.source && <span className="chip border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]">{r.tags.source}</span>}
                 </div>
                 <span className={`chip shrink-0 border ${DRIVE_META[r.driveType]?.color || ''}`}>{DRIVE_META[r.driveType]?.label || r.driveType}</span>
               </div>
 
-              <h3 className="mt-3 line-clamp-2 text-sm font-semibold leading-relaxed" title={r.rawTitle}>{r.rawTitle}</h3>
-              <div className="mt-1.5 line-clamp-1 text-xs text-[#8A83AC]">整理标题：{r.title}</div>
+              <h3 className="mt-3 line-clamp-2 text-[13px] font-semibold leading-relaxed" title={r.rawTitle}>{r.rawTitle}</h3>
+              <div className="mt-1 line-clamp-1 text-xs text-[var(--text-muted)]">整理标题：{r.title}</div>
 
-              <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-[#8A83AC]">
-                <span className="rounded-md bg-[#100E1D] px-2 py-1">{formatBytes(r.sizeBytes)}</span>
-                {r.tags?.language && <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.tags.language}</span>}
-                {r.tags?.audio && <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.tags.audio}</span>}
-                {r.tags?.hdr && <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.tags.hdr}</span>}
-                {r.year ? <span className="rounded-md bg-[#100E1D] px-2 py-1">{r.year}</span> : null}
+              <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                <span className="rounded-[6px] bg-[var(--surface-subtle)] px-2 py-1">{formatBytes(r.sizeBytes)}</span>
+                {r.tags?.language && <span className="rounded-[6px] bg-[var(--surface-subtle)] px-2 py-1">{r.tags.language}</span>}
+                {r.tags?.audio && <span className="rounded-[6px] bg-[var(--surface-subtle)] px-2 py-1">{r.tags.audio}</span>}
+                {r.tags?.hdr && <span className="rounded-[6px] bg-[var(--surface-subtle)] px-2 py-1">{r.tags.hdr}</span>}
+                {r.year ? <span className="rounded-[6px] bg-[var(--surface-subtle)] px-2 py-1">{r.year}</span> : null}
               </div>
 
               <div className="mt-auto flex items-center justify-between pt-4">
-                <a href={r.shareUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[11px] text-[#8A83AC] hover:text-[#8CD9EE]">
+                <a href={r.shareUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--ink)]">
                   打开原链接 <ExternalLink className="h-3 w-3" />
                 </a>
                 {submittedIds.includes(r.id) ? (
-                  <button className="btn py-2 text-xs border border-[#63D6A8]/40 bg-[#63D6A8]/12 text-[#63D6A8]" disabled>
+                  <button className="btn h-8 border border-[var(--success)]/20 bg-[var(--success-bg)] px-3 py-0 text-xs text-[var(--success)]" disabled>
                     <Check className="h-3.5 w-3.5" /> 已提交转存
                   </button>
                 ) : (
-                  <button className="btn py-2 text-xs border border-[#A09DEE]/50 bg-[#A09DEE]/10 text-[#D6D3FB] hover:bg-[#A09DEE]/20" onClick={() => startTransfer(r)} disabled={busyId === r.id || previewingId === r.id}>
+                  <button className="btn-primary h-8 px-3 py-0 text-xs" onClick={() => startTransfer(r)} disabled={busyId === r.id || previewingId === r.id}>
                     <CloudDownload className="h-3.5 w-3.5" /> {busyId === r.id || previewingId === r.id ? '准备中...' : '一键转存'}
                   </button>
                 )}
@@ -547,33 +553,29 @@ export default function SearchPage() {
       )}
 
       {preview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={closePreview}>
-          <div className="panel max-h-[88vh] w-full max-w-2xl overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+        <Modal onClose={closePreview} label="选择转存类型与范围" className="max-w-2xl">
+          <div className="min-h-0 overflow-y-auto p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="flex items-center gap-2 text-base font-semibold">
-                  <CloudDownload className="h-4 w-4 text-[#A09DEE]" /> 选择转存类型与范围
-                </h3>
-                <p className="mt-1 text-xs text-[#8A83AC]" title={preview.resource.rawTitle}>
+                <h3 className="text-[16px] font-bold">选择转存类型与范围</h3>
+                <p className="mt-1 text-xs text-[var(--text-muted)]" title={preview.resource.rawTitle}>
                   {preview.resource.rawTitle} · 转存后按 Jellyfin 目录与命名模板自动归位
                 </p>
               </div>
-              <button className="btn-ghost p-1.5" onClick={closePreview}><X className="h-4 w-4" /></button>
+              <button className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]" aria-label="关闭" onClick={closePreview}><X className="h-4 w-4" /></button>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-5">
               <div className="label !mb-2">转存为</div>
-              <div className="flex flex-wrap gap-2">
+              <div className="segment">
                 {[{ v: 'movie', label: '电影', icon: Film }, { v: 'tv', label: '剧集（按季）', icon: Tv }].map(t => (
-                  <button key={t.v} disabled={pvLoading}
+                  <button key={t.v} data-active={pvMediaType === t.v} disabled={pvLoading}
                     onClick={() => {
                       setPvMediaType(t.v);
                       setManualOpen(false); setManualCandidates([]); setManualError(''); setAllowNoMeta(false);
                       void loadPreview(preview.resource, t.v);
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50 ${pvMediaType === t.v
-                      ? 'border-[#A09DEE]/60 bg-[#A09DEE]/15 text-[#D6D3FB]'
-                      : 'border-[#38325A] bg-[#100E1D] text-[#B7B1D4] hover:border-[#4B4472] hover:text-[#EFEDFC]'}`}>
+                    className="segment-item">
                     <t.icon className="h-3.5 w-3.5" /> {t.label}
                   </button>
                 ))}
@@ -581,21 +583,21 @@ export default function SearchPage() {
             </div>
 
             {pvLoading ? (
-              <div className="mt-6 py-10 text-center text-xs text-[#B7B1D4]">正在解析分享目录并计算归位路径...</div>
+              <div className="mt-6 py-10 text-center text-xs text-[var(--text-secondary)]">正在解析分享目录并计算归位路径...</div>
             ) : pvMediaType === 'tv' ? (
               <div className="mt-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2A2542] bg-[#100E1D] px-3 py-2.5">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#EFEDFC]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border)] bg-[var(--input)] px-3 py-2.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink)]">
                     <input type="checkbox" checked={pvAllSeasons}
                       onChange={() => setPvSeasons(pvAllSeasons ? [] : pvSeasonsList.map(g => g.season))}
-                      className="accent-[#A09DEE]" />
+                      className="accent-[var(--brand)]" />
                     全部季（一次性转存所有季）
                   </label>
-                  <span className="text-[11px] text-[#8A83AC]">共 {pvSeasonsList.length} 季 · 或单独勾选指定季</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">共 {pvSeasonsList.length} 季 · 或单独勾选指定季</span>
                 </div>
 
                 {pvSeasonsList.length === 0 && (
-                  <div className="rounded-[10px] border border-[#E6B86B]/30 bg-[#E6B86B]/12 px-3 py-2 text-[11px] text-[#E6B86B]">
+                  <div className="rounded-[10px] border border-[var(--warning)]/30 bg-[var(--warning)]/12 px-3 py-2 text-[11px] text-[var(--warning)]">
                     未识别到可转存的剧集文件
                   </div>
                 )}
@@ -605,19 +607,19 @@ export default function SearchPage() {
                     const checked = pvSeasons.includes(g.season);
                     const open = expandedSeason === g.season;
                     return (
-                      <div key={g.season} className={`rounded-xl border transition ${checked
-                        ? 'border-[#A09DEE]/50 bg-[#A09DEE]/8' : 'border-[#2A2542] bg-[#100E1D]'}`}>
+                      <div key={g.season} className={`rounded-[10px] border transition ${checked
+                        ? 'border-[var(--brand)]/50 bg-[var(--brand)]/8' : 'border-[var(--border)] bg-[var(--input)]'}`}>
                         <div className="flex items-center gap-3 px-3 py-2.5">
                           <input type="checkbox" checked={checked}
                             onChange={() => setPvSeasons(prev => prev.includes(g.season) ? prev.filter(s => s !== g.season) : [...prev, g.season])}
-                            className="accent-[#A09DEE]" />
+                            className="accent-[var(--brand)]" />
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#EFEDFC]">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
                               <span>{g.label}</span>
-                              <span className="chip border border-[#38325A] bg-[#24203A] text-[11px] text-[#B7B1D4]">{g.slotCount} 个文件</span>
-                              <span className="text-[11px] font-normal text-[#8A83AC]">{formatBytes(g.totalSize)}</span>
+                              <span className="chip border border-[var(--border)] bg-[var(--surface-hover)] text-[11px] text-[var(--text-secondary)]">{g.slotCount} 个文件</span>
+                              <span className="text-[11px] font-normal text-[var(--text-muted)]">{formatBytes(g.totalSize)}</span>
                             </div>
-                            <div className="mt-1 truncate font-mono tabular-nums text-[11px] text-[#8A83AC]" title={g.fullPath}>
+                            <div className="mt-1 truncate font-mono tabular-nums text-[11px] text-[var(--text-muted)]" title={g.fullPath}>
                               {g.fullPath || `PanShelve/tv/${(g.dirs || []).join('/')}/`}
                             </div>
                           </div>
@@ -626,16 +628,16 @@ export default function SearchPage() {
                           </button>
                         </div>
                         {open && (
-                          <div className="border-t border-[#2A2542] px-3 py-2">
-                            <div className="mb-1.5 text-[11px] text-[#8A83AC]">
+                          <div className="border-t border-[var(--border)] px-3 py-2">
+                            <div className="mb-1.5 text-[11px] text-[var(--text-muted)]">
                               按集自动去重并择优（{g.candidateCount} 个候选 → {g.slotCount} 个文件），按模板重命名后归入本季目录
                             </div>
                             <div className="max-h-40 space-y-1 overflow-y-auto">
                               {(g.slots || []).map((s: any, idx: number) => (
-                                <div key={s.best.id + '_' + idx} className="flex items-center justify-between gap-2 text-[11px] text-[#B7B1D4]">
-                                  <span className="shrink-0 font-mono tabular-nums text-[#D6D3FB]">{s.label}</span>
+                                <div key={s.best.id + '_' + idx} className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                                  <span className="shrink-0 font-mono tabular-nums text-[var(--brand-soft)]">{s.label}</span>
                                   <span className="truncate" title={s.best.name}>{s.best.name}</span>
-                                  <span className="shrink-0 text-[#8A83AC]">{formatBytes(s.best.size)}</span>
+                                  <span className="shrink-0 text-[var(--text-muted)]">{formatBytes(s.best.size)}</span>
                                 </div>
                               ))}
                             </div>
@@ -648,22 +650,22 @@ export default function SearchPage() {
               </div>
             ) : (
               <div className="mt-4 space-y-3">
-                <div className="rounded-xl border border-[#2A2542] bg-[#100E1D] p-3">
+                <div className="rounded-[10px] border border-[var(--border)] bg-[var(--input)] p-3">
                   <div className="label !mb-1.5">选择要转存的视频文件</div>
                   <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
                     {(preview.data.files || []).map((f: any) => {
                       const selected = pvSelectedId === f.id;
                       return (
-                        <label key={f.id} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${selected
-                          ? 'border-[#A09DEE]/60 bg-[#A09DEE]/10' : 'border-[#2A2542] bg-[#100E1D] hover:border-[#4B4472]'}`}>
+                        <label key={f.id} className={`flex cursor-pointer items-center gap-3 rounded-[10px] border px-3 py-2.5 transition ${selected
+                          ? 'border-[var(--brand)]/60 bg-[var(--brand)]/10' : 'border-[var(--border)] bg-[var(--input)] hover:border-[var(--border-strong)]'}`}>
                           <input type="radio" name="chosenFile" checked={selected} onChange={() => setPvSelectedId(f.id)}
-                            className="accent-[#A09DEE]" />
+                            className="accent-[var(--brand)]" />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-xs font-medium">{f.name}</span>
-                              {f.recommended && <span className="chip border border-[#63D6A8]/30 bg-[#63D6A8]/12 text-[11px] text-[#63D6A8]">推荐</span>}
+                              {f.recommended && <span className="chip border border-[var(--success)]/30 bg-[var(--success)]/12 text-[11px] text-[var(--success)]">推荐</span>}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-[#8A83AC]">
+                            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                               {formatBytes(f.size)} · 评分 {f.score}{f.reason ? ` · ${f.reason}` : ''}
                             </div>
                           </div>
@@ -672,28 +674,28 @@ export default function SearchPage() {
                     })}
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#2A2542] bg-[#100E1D] p-3 text-xs">
-                  <span className="text-[#8A83AC]">归位路径：</span>
-                  <span className="font-mono tabular-nums text-[#D6D3FB]">{preview.data.plan?.fullPath}</span>
+                <div className="rounded-[10px] border border-[var(--border)] bg-[var(--input)] p-3 text-xs">
+                  <span className="text-[var(--text-muted)]">归位路径：</span>
+                  <span className="font-mono tabular-nums text-[var(--brand-soft)]">{preview.data.plan?.fullPath}</span>
                 </div>
               </div>
             )}
 
             {preview.data.plan?.note && (
-              <div className={`mt-3 rounded-xl border px-3 py-2 text-[11px] ${pvTmdbOK
-                ? 'border-[#2A2542] bg-[#100E1D] text-[#8A83AC]' : 'border-[#E6B86B]/30 bg-[#E6B86B]/12 text-[#E6B86B]'}`}>
+              <div className={`mt-3 rounded-[10px] border px-3 py-2 text-[11px] ${pvTmdbOK
+                ? 'border-[var(--border)] bg-[var(--input)] text-[var(--text-muted)]' : 'border-[var(--warning)]/30 bg-[var(--warning)]/12 text-[var(--warning)]'}`}>
                 {preview.data.plan.note}
               </div>
             )}
 
             {pvTmdbOK && !pvLoading && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1.5 text-[#63D6A8]">
+                <span className="inline-flex items-center gap-1.5 text-[var(--success)]">
                   <Check className="h-3.5 w-3.5" />
                   已确认元数据：{preview.data.plan?.title}{preview.data.plan?.year ? ` (${preview.data.plan.year})` : ''}
                   {pvOverride.tmdbId ? ` · TMDB #${pvOverride.tmdbId}` : ' · TMDB'}
                 </span>
-                <button className="text-[#A09DEE] hover:underline" onClick={() => {
+                <button className="text-[var(--brand)] hover:underline" onClick={() => {
                   setManualOpen(!manualOpen);
                   setManualTitle(prev => prev || preview.data.plan?.title || preview.resource.title || '');
                 }}>
@@ -703,10 +705,10 @@ export default function SearchPage() {
             )}
 
             {manualOpen && !pvLoading && (
-              <div className="mt-3 rounded-xl border border-[#38325A] bg-[#100E1D] p-3.5">
+              <div className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--input)] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-medium text-[#EFEDFC]">手动输入标题获取元数据</div>
-                  <div className="text-[11px] text-[#8A83AC]">从查询结果中确认作品后，按权威标题/年份重新预览归位路径</div>
+                  <div className="text-xs font-medium text-[var(--ink)]">手动输入标题获取元数据</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">从查询结果中确认作品后，按权威标题/年份重新预览归位路径</div>
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <input className="input min-w-[200px] flex-1 py-2 text-xs" placeholder="输入准确片名，如：沙丘2 / Dune Part Two"
@@ -719,30 +721,30 @@ export default function SearchPage() {
                     <Search className="h-3.5 w-3.5" /> {manualSearching ? '查询中…' : '查询候选'}
                   </button>
                 </div>
-                {manualError && <div className="mt-2 text-[11px] text-[#F08AA0]">{manualError}</div>}
+                {manualError && <div className="mt-2 text-[11px] text-[var(--danger)]">{manualError}</div>}
                 {manualCandidates.length > 0 && (
                   <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
                     {manualCandidates.map((c: any) => (
                       <button key={c.id || `${c.originalName}-${c.year}`} onClick={() => pickCandidate(c)}
-                        className={`flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition ${pvOverride.tmdbId === c.id && c.id
-                          ? 'border-[#A09DEE]/60 bg-[#A09DEE]/12' : 'border-[#2A2542] bg-[#100E1D] hover:border-[#4B4472]'}`}>
+                        className={`flex w-full items-center gap-3 rounded-[10px] border px-2.5 py-2 text-left transition ${pvOverride.tmdbId === c.id && c.id
+                          ? 'border-[var(--brand)]/60 bg-[var(--brand)]/12' : 'border-[var(--border)] bg-[var(--input)] hover:border-[var(--border-strong)]'}`}>
                         {c.posterPath ? (
                           <img alt="" className="h-14 w-10 shrink-0 rounded object-cover"
                             src={'/api/tmdb/poster?path=' + encodeURIComponent(c.posterPath)}
                             onError={e => { e.currentTarget.style.display = 'none'; }} />
-                        ) : <div className="h-14 w-10 shrink-0 rounded bg-[#1D1A31]" />}
+                        ) : <div className="h-14 w-10 shrink-0 rounded bg-[var(--surface-subtle)]" />}
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#EFEDFC]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
                             <span className="truncate">{c.title}</span>
-                            {c.year > 0 && <span className="text-[11px] font-normal text-[#8A83AC]">({c.year})</span>}
-                            {c.voteAverage > 0 && <span className="text-[11px] text-[#D6D3FB]">★ {Number(c.voteAverage).toFixed(1)}</span>}
+                            {c.year > 0 && <span className="text-[11px] font-normal text-[var(--text-muted)]">({c.year})</span>}
+                            {c.voteAverage > 0 && <span className="text-[11px] text-[var(--brand-soft)]">★ {Number(c.voteAverage).toFixed(1)}</span>}
                           </div>
                           {c.originalName && c.originalName !== c.title && (
-                            <div className="truncate text-[11px] text-[#8A83AC]">{c.originalName}</div>
+                            <div className="truncate text-[11px] text-[var(--text-muted)]">{c.originalName}</div>
                           )}
-                          {c.overview && <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#8A83AC]">{c.overview}</div>}
+                          {c.overview && <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--text-muted)]">{c.overview}</div>}
                         </div>
-                        <span className="shrink-0 text-[11px] text-[#D6D3FB]">选择</span>
+                        <span className="shrink-0 text-[11px] text-[var(--brand-soft)]">选择</span>
                       </button>
                     ))}
                   </div>
@@ -750,14 +752,14 @@ export default function SearchPage() {
               </div>
             )}
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A2542] pt-4">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
               <div className="space-y-1">
-                <span className="text-[11px] text-[#B7B1D4]">
-                  将转存 <strong className="text-[#D6D3FB]">{pvTotalFiles}</strong> 个文件 · {formatBytes(pvTotalBytes)}
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  将转存 <strong className="text-[var(--brand-soft)]">{pvTotalFiles}</strong> 个文件 · {formatBytes(pvTotalBytes)}
                 </span>
                 {!pvTmdbOK && !pvLoading && (
-                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[#E6B86B]">
-                    <input type="checkbox" checked={allowNoMeta} onChange={e => setAllowNoMeta(e.target.checked)} className="accent-[#A09DEE]" />
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--warning)]">
+                    <input type="checkbox" checked={allowNoMeta} onChange={e => setAllowNoMeta(e.target.checked)} className="accent-[var(--brand)]" />
                     不获取元数据，仍转存到 temp
                   </label>
                 )}
@@ -781,22 +783,20 @@ export default function SearchPage() {
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {pasteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={() => !pasteBusy && setPasteOpen(false)}>
-          <div className="panel w-full max-w-xl p-5" onClick={e => e.stopPropagation()}>
+        <Modal onClose={() => { if (!pasteBusy) setPasteOpen(false); }} label="输入网盘分享地址" className="max-w-xl">
+          <div className="min-h-0 overflow-y-auto p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="flex items-center gap-2 text-base font-semibold">
-                  <Link2 className="h-4 w-4 text-[#A09DEE]" /> 输入网盘分享地址
-                </h3>
-                <p className="mt-1 text-xs text-[#8A83AC]">
+                <h3 className="text-[16px] font-bold">输入网盘分享地址</h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
                   支持百度网盘 / 115 / 夸克 / 阿里云盘；可包含提取码或夸克目录片段（#/list/share/...），确定后直接读取并按常规流程转存
                 </p>
               </div>
-              <button className="btn-ghost p-1.5" disabled={pasteBusy} onClick={() => setPasteOpen(false)}><X className="h-4 w-4" /></button>
+              <button className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]" aria-label="关闭" disabled={pasteBusy} onClick={() => setPasteOpen(false)}><X className="h-4 w-4" /></button>
             </div>
             <div className="mt-4">
               <label className="label" htmlFor="share-url-input">网盘分享地址</label>
@@ -805,13 +805,13 @@ export default function SearchPage() {
                 value={pasteUrl} onChange={e => { setPasteUrl(e.target.value); setPasteErr(''); }}
                 onKeyDown={e => { if (e.key === 'Enter' && !pasteBusy) void confirmPasteShare(); }} />
               {pasteErr && (
-                <div className="mt-2 flex items-start gap-1.5 text-[11px] text-[#F08AA0]">
+                <div className="mt-2 flex items-start gap-1.5 text-[11px] text-[var(--danger)]">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{pasteErr}
                 </div>
               )}
             </div>
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#2A2542] pt-4">
-              <span className="text-[11px] text-[#8A83AC]">将自动读取分享目录并打开转存预览</span>
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+              <span className="text-[11px] text-[var(--text-muted)]">将自动读取分享目录并打开转存预览</span>
               <div className="flex shrink-0 gap-2">
                 <button className="btn-ghost py-2 text-xs" disabled={pasteBusy} onClick={() => setPasteOpen(false)}>取消</button>
                 <button className="btn-primary py-2 text-xs" disabled={pasteBusy} onClick={() => void confirmPasteShare()}>
@@ -820,7 +820,7 @@ export default function SearchPage() {
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

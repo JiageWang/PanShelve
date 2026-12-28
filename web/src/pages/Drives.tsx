@@ -130,61 +130,66 @@ export default function DrivesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="enter-1 mx-auto w-full max-w-[1280px] space-y-5 px-4 pb-12 pt-7 sm:px-6">
+      {/* 第一步：选择网盘 */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {DRIVES.map(d => (
           <button key={d.id} onClick={() => { setType(d.id); setName(''); notice(''); }}
-            className={`panel flex items-center gap-3 p-4 text-left transition duration-150 ${type === d.id ? 'border-[#A09DEE]/60 bg-[#1D1A31]' : 'hover:border-[#4B4472]'}`}>
+            className={`panel flex items-center gap-3 p-4 text-left transition duration-150 ${
+              type === d.id ? 'border-[var(--ink)] shadow-[var(--shadow-1)]' : 'hover:border-[var(--border-strong)]'
+            }`}>
             <DriveIcon type={d.id} className="h-10 w-10" />
             <div className="min-w-0">
-              <div className="text-sm font-semibold">{d.name}</div>
-              <div className="text-[11px] text-[#8A83AC]">{d.need}</div>
+              <div className="text-[13px] font-semibold">{d.name}</div>
+              <div className="truncate text-[11px] text-[var(--text-muted)]">{d.need}</div>
             </div>
           </button>
         ))}
       </div>
 
+      {/* 第二步：授权 */}
       <div className="panel p-5">
-        <div className="mb-5 flex flex-wrap gap-2">
-          {([
-            { k: 'qr', label: '扫码登录', icon: QrCode },
-            { k: 'manual', label: '手动输入 Token / Cookie', icon: Cookie },
-          ] as const).map(m => (
-            <button key={m.k} onClick={() => { setMode(m.k); notice(''); }}
-              className={`btn py-2 border ${mode === m.k ? 'border-[#A09DEE]/60 bg-[#A09DEE]/15 text-[#D6D3FB]' : 'border-[#38325A] bg-[#1D1A31] text-[#EFEDFC] hover:border-[#4B4472] hover:bg-[#24203A]'}`}>
-              <m.icon className="h-4 w-4" /> {m.label}
-            </button>
-          ))}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="segment">
+            {([
+              { k: 'qr', label: '扫码登录', icon: QrCode },
+              { k: 'manual', label: '手动输入 Token / Cookie', icon: Cookie },
+            ] as const).map(m => (
+              <button key={m.k} data-active={mode === m.k} onClick={() => { setMode(m.k); notice(''); }} className="segment-item">
+                <m.icon className="h-3.5 w-3.5" /> {m.label}
+              </button>
+            ))}
+          </div>
+          <div className="w-full max-w-[220px]">
+            <input className="input py-2 text-xs" placeholder={`账号名称（默认 ${selected.name}）`} aria-label="账号名称（可选）" value={name} onChange={e => setName(e.target.value)} />
+          </div>
         </div>
 
-        <div className="mb-4 max-w-sm"><label className="label">账号名称（可选）</label>
-          <input className="input" placeholder={selected.name} value={name} onChange={e => setName(e.target.value)} /></div>
-
         {mode === 'qr' && (
-          <div className="flex flex-col items-center rounded-xl border border-[#38325A] bg-[#100E1D] p-6">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#EFEDFC]">
+          <div className="flex flex-col items-center rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-6">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--ink)]">
               <DriveIcon type={type} className="h-7 w-7" /> 扫码登录 · {selected.name}
             </div>
-            <div className="my-5 grid h-[240px] w-[240px] place-items-center rounded-xl bg-white p-2.5 shadow">
+            <div className="my-5 grid h-[220px] w-[220px] place-items-center rounded-[10px] border border-[var(--border)] bg-white p-2.5 shadow-[var(--shadow-1)]">
               {qrData ? (
                 <img src={qrData} alt="登录二维码" className="h-full w-full object-contain" />
               ) : (
-                <span className="text-xs text-[#8A83AC]">{busy ? '二维码生成中…' : '暂未获取二维码'}</span>
+                <span className="text-xs text-[var(--text-muted)]">{busy ? '二维码生成中…' : '暂未获取二维码'}</span>
               )}
             </div>
-            <div className="text-center text-xs text-[#D6D3FB]">{qrStatus}</div>
+            <div className="text-center text-xs text-[var(--text-secondary)]">{qrStatus}</div>
             <div className="mt-3 flex items-center gap-2">
-              <button className="btn-ghost py-1.5 text-xs" onClick={startQR} disabled={busy}>
+              <button className="btn-ghost h-8 px-3 py-0 text-xs" onClick={startQR} disabled={busy}>
                 <RefreshCw className="h-3.5 w-3.5" /> {busy ? '获取中...' : qrData ? '刷新二维码' : '重新获取二维码'}
               </button>
-              {qrUrl && <a href={qrUrl} target="_blank" rel="noreferrer" className="text-xs text-[#D6D3FB] hover:underline">打开独立窗口 →</a>}
+              {qrUrl && <a href={qrUrl} target="_blank" rel="noreferrer" className="text-xs text-[var(--brand-soft)] hover:underline">打开独立窗口 →</a>}
             </div>
           </div>
         )}
 
         {mode === 'manual' && (
           <form onSubmit={doManual} className="space-y-4">
-            <h3 className="flex items-center gap-2 font-semibold">
+            <h3 className="flex items-center gap-2 text-[14px] font-semibold">
               <DriveIcon type={type} className="h-7 w-7" /> 手动输入 Token / Cookie · {selected.name}
             </h3>
             <div className="grid gap-3 md:grid-cols-2">
@@ -199,43 +204,44 @@ export default function DrivesPage() {
           </form>
         )}
 
-        {msg && <div className={`mt-4 rounded-xl border px-4 py-2.5 text-xs ${msgErr ? 'border-[#F08AA0]/30 bg-[#F08AA0]/12 text-[#F08AA0]' : 'border-[#38325A] bg-[#100E1D] text-[#D6D3FB]'}`}>{msg}</div>}
+        {msg && <div role="status" className={`notice mt-4 ${msgErr ? 'notice-err' : 'notice-info'}`}>{msg}</div>}
       </div>
 
+      {/* 第三步：已授权账号 */}
       <div className="panel p-5">
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="font-semibold">已授权网盘账号 <span className="ml-1 text-xs font-normal text-[#8A83AC]">({accounts.length})</span></h3>
-          <button className="btn-ghost py-1.5 text-xs" onClick={load}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>
+          <h3 className="text-[15px] font-semibold">已授权网盘账号 <span className="ml-1 text-xs font-normal text-[var(--text-muted)]">({accounts.length})</span></h3>
+          <button className="btn-ghost h-8 px-2.5 py-0 text-xs" onClick={load}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>
         </div>
         {accounts.length === 0 ? (
           <Empty text="暂无已授权网盘，选择上方网盘后使用扫码登录或手动输入凭据" />
         ) : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {accounts.map(a => (
-              <div key={a.id} className="rounded-xl border border-[#38325A] bg-[#100E1D] p-4">
+              <div key={a.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <DriveIcon type={a.type} className="h-8 w-8" />
                     <div>
-                      <div className="text-sm font-semibold">{a.name}</div>
-                      <div className="text-[11px] text-[#8A83AC]">{a.type} · #{a.id}</div>
+                      <div className="text-[13px] font-semibold">{a.name}</div>
+                      <div className="font-mono text-[11px] text-[var(--text-muted)]">{a.type} · #{a.id}</div>
                     </div>
                   </div>
                   <StatusBadge status={a.status || 'unknown'} />
                 </div>
                 <div className="mt-3 flex items-center gap-2">
-                  <button className="btn-ghost flex-1 py-1.5 text-xs" onClick={() => checkAccount(a.id)}>
+                  <button className="btn-ghost h-8 flex-1 py-0 text-xs" onClick={() => checkAccount(a.id)}>
                     <CheckCircle2 className="h-3.5 w-3.5" /> 检测
                   </button>
-                  <button className="btn-danger py-1.5 text-xs" onClick={() => removeAccount(a)}>
+                  <button className="btn-danger h-8 px-2.5 py-0 text-xs" onClick={() => removeAccount(a)}>
                     <Trash2 className="h-3.5 w-3.5" /> 删除
                   </button>
                 </div>
                 {checkMsgs[a.id] && (
-                  <div className={`mt-2 text-[11px] ${checkMsgs[a.id].ok ? 'text-[#63D6A8]' : 'text-[#E6B86B]'}`}>
+                  <div className={`mt-2 text-[11px] ${checkMsgs[a.id].ok ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}>
                     校验结果：{checkMsgs[a.id].text}
                     {!checkMsgs[a.id].ok && /refresh_token|AccessToken|过期|失效/i.test(checkMsgs[a.id].text) && (
-                      <button className="ml-2 underline hover:text-[#D6D3FB]" onClick={() => reAuthAccount(a)}>
+                      <button className="ml-2 underline hover:text-[var(--brand-soft)]" onClick={() => reAuthAccount(a)}>
                         重新扫码覆盖此账号 →
                       </button>
                     )}

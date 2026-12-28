@@ -13,6 +13,11 @@ func setupQueueTest(t *testing.T) {
 	t.Helper()
 	old := submitJob
 	submitJob = func(int64) {}
+	// 同一测试内多次调用 setup 时，先释放上一份 SQLite 句柄，避免 Windows 下临时目录无法清理
+	if db.DB != nil {
+		_ = db.DB.Close()
+		db.DB = nil
+	}
 	oldDataDir := config.C.DataDir
 	config.C.DataDir = t.TempDir()
 	if err := db.Init(); err != nil {

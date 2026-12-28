@@ -84,10 +84,10 @@ export function formatBytes(n: number): string {
 }
 
 export const DRIVE_META: Record<string, { label: string; color: string; short: string }> = {
-  quark:  { label: '夸克网盘', color: 'bg-[#A09DEE]/15 text-[#A09DEE] border-[#A09DEE]/30', short: '夸克' },
-  aliyun: { label: '阿里云盘', color: 'bg-[#42BCDC]/15 text-[#42BCDC] border-[#42BCDC]/30', short: '阿里' },
-  baidu:  { label: '百度网盘', color: 'bg-[#7BA4FF]/15 text-[#7BA4FF] border-[#7BA4FF]/30', short: '百度' },
-  pan115: { label: '115 网盘', color: 'bg-[#E5A582]/15 text-[#E5A582] border-[#E5A582]/30', short: '115' },
+  quark:  { label: '夸克网盘', color: 'bg-[var(--drive-quark)]/10 text-[var(--drive-quark)] border-[var(--drive-quark)]/20', short: '夸克' },
+  aliyun: { label: '阿里云盘', color: 'bg-[var(--drive-aliyun)]/10 text-[var(--drive-aliyun)] border-[var(--drive-aliyun)]/20', short: '阿里' },
+  baidu:  { label: '百度网盘', color: 'bg-[var(--drive-baidu)]/10 text-[var(--drive-baidu)] border-[var(--drive-baidu)]/20', short: '百度' },
+  pan115: { label: '115 网盘', color: 'bg-[var(--drive-115)]/10 text-[var(--drive-115)] border-[var(--drive-115)]/20', short: '115' },
 };
 
 export const MEDIA_LABEL: Record<string, string> = { movie: '电影', tv: '剧集' };

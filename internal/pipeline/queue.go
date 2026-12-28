@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"time"
 
 	"panshelve/internal/core"
 	"panshelve/internal/db"
@@ -70,7 +71,10 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	}
 	j.Payload = map[string]any{}
 	db.ParseJSON(payload, &j.Payload)
-	if cp := loadCheckpoint(j.Payload); cp.Stage != "" && cp.Stage != StageCompleted {
+	// 本地下载任务通过磁盘上的完整/部分文件续传，不依赖转存检查点
+	if j.Type == JobTypeLocalDownload && j.Status != "completed" {
+		j.Resumable = true
+	} else if cp := loadCheckpoint(j.Payload); cp.Stage != "" && cp.Stage != StageCompleted {
 		j.Resumable = true
 	}
 	j.StageLabel = stageDisplayName(j.Stage)
@@ -282,6 +286,8 @@ func ResumeJob(id int64) (Job, error) {
 	progress := 0.0
 	if j.Type == JobTypeLocalDownload {
 		stage = StageDownloading
+		// 保留已下载进度，避免恢复瞬间进度条归零；执行时会按磁盘实际文件重新校准
+		progress = j.Progress
 	} else if stageAtLeast(cp.Stage, StageScraping) {
 		stage = cp.Stage
 		progress = progressForStage(cp.Stage)
@@ -299,6 +305,44 @@ func ResumeJob(id int64) (Job, error) {
 	if err == nil {
 		core.Bus.Publish("job", map[string]any{"action": "updated", "job": j})
 		submitJob(j.ID)
+	}
+	return j, err
+}
+
+// PauseJob 主动中断运行中的任务并保留已落地的完整/部分文件，
+// 用户随后可通过 ResumeJob 从断点继续，而不是删除重建任务。
+func PauseJob(id int64) (Job, error) {
+	j, err := GetJob(id)
+	if err != nil {
+		return Job{}, err
+	}
+	if j.Status != "running" {
+		return Job{}, fmt.Errorf("仅运行中的任务可以暂停")
+	}
+	Q.Cancel(id)
+	deadline := time.Now().Add(5 * time.Second)
+	for Q.IsRunning(id) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if Q.IsRunning(id) {
+		return Job{}, fmt.Errorf("任务仍在收尾，请稍候再试")
+	}
+	stage := j.Stage
+	if j.Type == JobTypeLocalDownload {
+		stage = StageDownloading
+	}
+	msg := "任务已暂停，点击「继续下载」从已下载部分续传"
+	if j.Type != JobTypeLocalDownload {
+		msg = "任务已暂停，点击「恢复」从上次阶段继续"
+	}
+	_, err = db.DB.Exec(`UPDATE jobs SET status = 'interrupted', stage = ?, error = ?,
+		finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`, stage, msg, id)
+	if err != nil {
+		return Job{}, err
+	}
+	j, err = GetJob(id)
+	if err == nil {
+		core.Bus.Publish("job", map[string]any{"action": "updated", "job": j})
 	}
 	return j, err
 }

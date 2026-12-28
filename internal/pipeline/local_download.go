@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -184,6 +185,7 @@ func EnqueueLocalDownload(cacheKey string, season int) (Job, error) {
 		"title":     plan.Title,
 		"key":       strings.TrimSpace(cacheKey),
 		"season":    season,
+		"accountId": plan.AccountID,
 		"cloudPath": plan.CloudPath,
 		"localRoot": plan.LocalRoot,
 		"localPath": plan.LocalPath,
@@ -259,6 +261,9 @@ func executeDownloadJob(j Job) error {
 	}()
 
 	report := func(done int64, ratio float64) {
+		if ctx.Err() != nil || Q.IsCancelled(j.ID) {
+			return
+		}
 		if ratio > 0.99 {
 			ratio = 0.99
 		}
@@ -293,14 +298,18 @@ func executeDownloadJob(j Job) error {
 			return fmt.Errorf("网盘未返回 %s 的下载直链", f.Name)
 		}
 		err = Download(ctx, DownloadOptions{
-			URL:     link.URL,
-			Dest:    dest,
-			Headers: link.Headers,
+			URL:          link.URL,
+			Dest:         dest,
+			Headers:      link.Headers,
+			ExpectedSize: f.Size,
 			OnProgress: func(done, _ int64) {
 				report(completed+done, downloadRatio(completed+done, total))
 			},
 		})
 		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				return errJobCancelled
+			}
 			return fmt.Errorf("下载 %s 失败：%w", f.Name, err)
 		}
 		if f.Size > 0 {
@@ -309,6 +318,9 @@ func executeDownloadJob(j Job) error {
 			completed += st.Size()
 		}
 		report(completed, downloadRatio(completed, total))
+	}
+	if err := checkCancelled(j.ID); err != nil {
+		return err
 	}
 	UpdateJob(j.ID, "completed", StageCompleted, 1, total, total, nil, stringPtr(root))
 	core.LogInfo("Pipeline", "网盘文件已下载到本地", map[string]any{
