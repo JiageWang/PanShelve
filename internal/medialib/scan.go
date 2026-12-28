@@ -143,6 +143,7 @@ func scanWith(ctx context.Context, opt scanOptions) (ScanResult, error) {
 		res.Removed = pruneStaleItems(seen, prunable)
 	}
 	res.Elapsed = time.Since(start).Milliseconds()
+	core.Bus.Publish("medialib", map[string]any{"action": "scan_complete", "result": res})
 	return res, nil
 }
 
@@ -199,7 +200,11 @@ type workGroup struct {
 	Files      []collectedFile
 }
 
-var reSeasonDir = regexp.MustCompile(`(?i)(?:season|s)\s*(\d{1,2})`)
+var (
+	reSeasonDir     = regexp.MustCompile(`(?i)(?:season|s)\s*(\d{1,2})`)
+	reEpisodeTag    = regexp.MustCompile(`(?i)(?:^|[._\s-])s(\d{1,2})[._\s-]*e(\d{1,3})(?:[._\s-]|$)`)
+	reAltEpisodeTag = regexp.MustCompile(`(?i)(?:^|[._\s-])(\d{1,2})x(\d{1,3})(?:[._\s-]|$)`)
+)
 
 type dirTask struct {
 	dirID  string
@@ -518,11 +523,68 @@ func buildItem(acc drives.Account, category string, g workGroup, force bool) (Me
 	return item, itemFromScrape, nil
 }
 
-// buildSeasons 按剧集目录结构聚合每一季，并从 TMDB 补齐季元信息。
+// parseEpisodeNo 从媒体文件名中提取集号，兼容 S01E01 / 1x01 等常见命名。
+func parseEpisodeNo(name string) int {
+	if m := reEpisodeTag.FindStringSubmatch(name); len(m) >= 3 {
+		var ep int
+		if _, err := fmt.Sscanf(m[2], "%d", &ep); err == nil {
+			return ep
+		}
+	}
+	if m := reAltEpisodeTag.FindStringSubmatch(name); len(m) >= 3 {
+		var ep int
+		if _, err := fmt.Sscanf(m[2], "%d", &ep); err == nil {
+			return ep
+		}
+	}
+	return 0
+}
+
+// sortEpisodes 按集号升序排列，集号无法识别的排在末尾，同集号按文件名排序。
+func sortEpisodes(eps []EpisodeInfo) []EpisodeInfo {
+	sort.SliceStable(eps, func(i, j int) bool {
+		a, b := eps[i], eps[j]
+		if a.Episode != b.Episode {
+			if a.Episode == 0 {
+				return false
+			}
+			if b.Episode == 0 {
+				return true
+			}
+			return a.Episode < b.Episode
+		}
+		return a.FileName < b.FileName
+	})
+	return eps
+}
+
+// sortSeasons 按季序号升序排列（无法识别季号归到末尾），并同步排序每季的集列表。
+func sortSeasons(seasons []SeasonInfo) []SeasonInfo {
+	for i := range seasons {
+		seasons[i].Episodes = sortEpisodes(seasons[i].Episodes)
+	}
+	sort.SliceStable(seasons, func(i, j int) bool {
+		a, b := seasons[i], seasons[j]
+		if a.Season != b.Season {
+			if a.Season == 0 {
+				return false
+			}
+			if b.Season == 0 {
+				return true
+			}
+			return a.Season < b.Season
+		}
+		return a.FolderName < b.FolderName
+	})
+	return seasons
+}
+
+// buildSeasons 按剧集目录结构聚合每一季及其所有集，并从 TMDB 补齐季/集元信息。
 // 剧集目录遵循 Jellyfin 规范：tv/{title} ({year})/Season XX/{title} SXXEXX.{ext}
 func buildSeasons(item MediaItem, g workGroup) []SeasonInfo {
 	type seasonAcc struct {
-		info SeasonInfo
+		info     SeasonInfo
+		episodes []EpisodeInfo
 	}
 	acc := map[string]*seasonAcc{}
 	order := []string{}
@@ -560,10 +622,14 @@ func buildSeasons(item MediaItem, g workGroup) []SeasonInfo {
 		if a.info.FolderID == "" {
 			a.info.FolderID = f.ParentID
 		}
+		a.episodes = append(a.episodes, EpisodeInfo{
+			Episode: parseEpisodeNo(f.Name), FileName: f.Name, Size: f.Size,
+		})
 	}
 	out := make([]SeasonInfo, 0, len(order))
 	for _, name := range order {
 		s := acc[name].info
+		s.Episodes = acc[name].episodes
 		if s.Season > 0 && item.TmdbID > 0 {
 			if tmdbS := metadata.GetTmdbSeason(item.TmdbID, s.Season); tmdbS != nil {
 				s.Name = tmdbS.Name
@@ -571,6 +637,16 @@ func buildSeasons(item MediaItem, g workGroup) []SeasonInfo {
 				s.PosterPath = tmdbS.PosterPath
 				s.AirDate = tmdbS.AirDate
 				s.EpisodeCount = tmdbS.EpisodeCount
+				byNo := make(map[int]metadata.TmdbEpisode, len(tmdbS.Episodes))
+				for _, e := range tmdbS.Episodes {
+					byNo[e.EpisodeNumber] = e
+				}
+				for i := range s.Episodes {
+					if e, ok := byNo[s.Episodes[i].Episode]; ok {
+						s.Episodes[i].Name = e.Name
+						s.Episodes[i].AirDate = e.AirDate
+					}
+				}
 			}
 		}
 		if s.Name == "" {
@@ -578,7 +654,7 @@ func buildSeasons(item MediaItem, g workGroup) []SeasonInfo {
 		}
 		out = append(out, s)
 	}
-	return out
+	return sortSeasons(out)
 }
 
 func writeSidecar(acc drives.Account, item MediaItem) {

@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -59,6 +62,13 @@ func setupDB(t *testing.T) {
 	if err := db.Init(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		core.FlushLogs()
+		if db.DB != nil {
+			_ = db.DB.Close()
+			db.DB = nil
+		}
+	})
 }
 
 func insertAccountAndItem(t *testing.T, adapter *fakeAdapter, category, folderPath, parentID, seasonsJSON string) string {
@@ -74,8 +84,14 @@ func insertAccountAndItem(t *testing.T, adapter *fakeAdapter, category, folderPa
 	}
 	accID, _ := res.LastInsertId()
 	key := "0123456789abcdef0123456789abcdef01234567"
-	_, err = db.DB.Exec(`INSERT INTO media_library (cache_key, account_id, account_name, drive_type, category, parent_id, folder_path, title, scraped, seasons_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, key, accID, "测试夸克", "quark", category, parentID, folderPath, "沙丘", seasonsJSON)
+	base := path.Base(folderPath)
+	title, year := base, 0
+	if m := regexp.MustCompile(`\((\d{4})\)$`).FindStringSubmatch(base); len(m) == 2 {
+		year, _ = strconv.Atoi(m[1])
+		title = strings.TrimSpace(strings.TrimSuffix(base, m[0]))
+	}
+	_, err = db.DB.Exec(`INSERT INTO media_library (cache_key, account_id, account_name, drive_type, category, parent_id, folder_path, title, year, scraped, seasons_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, key, accID, "测试夸克", "quark", category, parentID, folderPath, title, year, seasonsJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +193,7 @@ func TestBuildPlanExportAndPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 || entries[0].StrmName != "沙丘.2021.2160p.strm" ||
-		entries[0].StrmPath != "CloudMediaHub/movies/沙丘 (2021)/沙丘.2021.2160p.strm" {
+		entries[0].StrmPath != "沙丘 (2021)/沙丘.2021.2160p.strm" {
 		t.Fatalf("strm 清单不符: %+v", entries)
 	}
 	if !strings.Contains(entries[0].URL, "s="+Sign(1, "f1")) {
@@ -218,7 +234,7 @@ func TestBuildPlanTVSeason(t *testing.T) {
 
 	entries, err := BuildPlan(key, 1, "http://127.0.0.1:8099")
 	if err != nil || len(entries) != 1 ||
-		entries[0].StrmPath != "CloudMediaHub/tv/漫长的季节 (2023)/Season 01/漫长的季节.2023.S01E01.2160p.strm" {
+		entries[0].StrmPath != "漫长的季节 (2023)/Season 01/漫长的季节.2160p.S01E01.strm" {
 		t.Fatalf("按季生成 strm 路径不符: err=%v entries=%+v", err, entries)
 	}
 	if _, err := BuildPlan(key, 2, "http://127.0.0.1:8099"); err == nil {

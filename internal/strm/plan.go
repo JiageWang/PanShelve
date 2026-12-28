@@ -9,19 +9,26 @@ import (
 	"strings"
 
 	"panshelve/internal/core"
+	"panshelve/internal/db"
 	"panshelve/internal/drives"
+	"panshelve/internal/matching"
 	"panshelve/internal/medialib"
+	"panshelve/internal/metadata"
+	"panshelve/internal/models"
 )
 
 // Entry 描述一个待生成/已生成的 .strm 文件。
+// StrmPath 为相对分类根（movies / tv）的规范路径，不含网盘根目录前缀。
 type Entry struct {
-	FileID   string `json:"fileId"`
-	FileName string `json:"fileName"`
-	StrmName string `json:"strmName"`
-	StrmPath string `json:"strmPath"` // 遵循 Jellyfin 目录规范的路径
-	FolderID string `json:"folderId"` // 网盘中目标目录 ID
-	URL      string `json:"url"`      // 写入 .strm 文件的稳定播放地址
-	Size     int64  `json:"size"`
+	AccountID int64  `json:"accountId"`
+	Category  string `json:"category"`
+	FileID    string `json:"fileId"`
+	FileName  string `json:"fileName"`
+	StrmName  string `json:"strmName"`
+	StrmPath  string `json:"strmPath"` // 遵循 Jellyfin 目录规范的相对路径
+	FolderID  string `json:"folderId"` // 网盘中目标目录 ID
+	URL       string `json:"url"`      // 写入 .strm 文件的稳定播放地址
+	Size      int64  `json:"size"`
 }
 
 var strmMediaExts = map[string]bool{
@@ -29,8 +36,7 @@ var strmMediaExts = map[string]bool{
 	".m4v": true, ".iso": true,
 }
 
-// StrmName 保持原媒体文件名（含 SXXEXX / 年份 / 分辨率等规格），仅把扩展名替换为 .strm，
-// 这样 Emby / Jellyfin 能按文件名直接解析标题、季集与画质。
+// StrmName 保持原媒体文件名（含 SXXEXX / 年份 / 分辨率等规格），仅把扩展名替换为 .strm。
 func StrmName(fileName string) string {
 	ext := path.Ext(fileName)
 	if ext == "" {
@@ -40,11 +46,31 @@ func StrmName(fileName string) string {
 }
 
 type dirTarget struct {
-	ID      string
-	RelPath string
+	ID     string
+	Season int
 }
 
-// BuildPlan 枚举媒体库某条作品（或指定季）下的媒体文件，生成对应的 .strm 清单。
+// validItem 判定媒体库条目是否来自当前有效网盘扫描范围。
+func validItem(it medialib.MediaItem) (drives.Account, drives.Adapter, bool) {
+	if medialib.IsHidden(it.CacheKey) {
+		return drives.Account{}, nil, false
+	}
+	acc, err := drives.GetAccount(it.AccountID, true)
+	if err != nil || acc.Status != "ok" {
+		return drives.Account{}, nil, false
+	}
+	adapter, ok := drives.GetAdapter(acc.Type)
+	if !ok {
+		return drives.Account{}, nil, false
+	}
+	cat, relSegs, ok := drives.StripCategoryRoot(it.FolderPath, drives.GetHubFolders(it.AccountID))
+	if !ok || len(relSegs) == 0 || cat != it.Category {
+		return drives.Account{}, nil, false
+	}
+	return acc, adapter, true
+}
+
+// BuildPlan 枚举媒体库某条作品（或指定季）下的媒体文件，按当前目录与命名规范生成 .strm 清单。
 func BuildPlan(cacheKey string, season int, baseURL string) ([]Entry, error) {
 	it, err := medialib.Get(strings.TrimSpace(cacheKey))
 	if err != nil {
@@ -53,103 +79,203 @@ func BuildPlan(cacheKey string, season int, baseURL string) ([]Entry, error) {
 	if it == nil {
 		return nil, fmt.Errorf("媒体库资源不存在")
 	}
-	acc, err := drives.GetAccount(it.AccountID, true)
+	if _, _, ok := validItem(*it); !ok {
+		return nil, fmt.Errorf("媒体库资源不存在或已失效")
+	}
+	entries, errs := buildItemEntries(*it, season, baseURL)
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("%s", errs[0])
+	}
+	return entries, nil
+}
+
+// CollectEntries 按当前规范枚举给定媒体库条目的全部有效 .strm 条目，并返回列举/命名错误。
+// 无效/隐藏/旧根目录条目直接跳过，不计入 errs。
+func CollectEntries(items []medialib.MediaItem, baseURL string) ([]Entry, []string) {
+	var out []Entry
+	var errs []string
+	for _, it := range items {
+		if _, _, ok := validItem(it); !ok {
+			continue
+		}
+		entries, e := buildItemEntries(it, 0, baseURL)
+		out = append(out, entries...)
+		errs = append(errs, e...)
+	}
+	return out, errs
+}
+
+// BuildAllEntries 枚举媒体库中全部已刮削且来自有效网盘扫描的 .strm 条目。
+// errs 非空表示至少有一个目录列举或命名失败，调用方应据此跳过失效清理。
+func BuildAllEntries(baseURL string) ([]Entry, []string, error) {
+	items, err := medialib.ListWith("all", "", true)
 	if err != nil {
-		return nil, fmt.Errorf("网盘账号不存在或已解绑")
+		return nil, nil, err
 	}
-	adapter, ok := drives.GetAdapter(acc.Type)
+	entries, errs := CollectEntries(items, baseURL)
+	return entries, errs, nil
+}
+
+func buildItemEntries(it medialib.MediaItem, season int, baseURL string) ([]Entry, []string) {
+	acc, adapter, ok := validItem(it)
 	if !ok {
-		return nil, fmt.Errorf("不支持的网盘类型：%s", acc.Type)
+		return nil, nil
 	}
+	settings := db.GetSettings()
 	var targets []dirTarget
 	if season > 0 {
 		found := false
 		for _, s := range it.Seasons {
 			if s.Season == season {
-				p := s.FolderPath
-				if p == "" {
-					p = path.Join(it.FolderPath, s.FolderName)
-				}
-				targets = append(targets, dirTarget{ID: s.FolderID, RelPath: p})
+				targets = append(targets, dirTarget{ID: s.FolderID, Season: s.Season})
 				found = true
 				break
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("未找到第 %d 季目录", season)
+			return nil, []string{fmt.Sprintf("未找到第 %d 季目录", season)}
 		}
 	} else if it.Category == "tv" && len(it.Seasons) > 0 {
-		for _, s := range it.Seasons {
-			p := s.FolderPath
-			if p == "" {
-				p = path.Join(it.FolderPath, s.FolderName)
-			}
-			targets = append(targets, dirTarget{ID: s.FolderID, RelPath: p})
+		seasons := append([]medialib.SeasonInfo(nil), it.Seasons...)
+		sort.Slice(seasons, func(i, j int) bool { return seasons[i].Season < seasons[j].Season })
+		for _, s := range seasons {
+			targets = append(targets, dirTarget{ID: s.FolderID, Season: s.Season})
 		}
 	} else {
-		targets = append(targets, dirTarget{ID: it.ParentID, RelPath: it.FolderPath})
+		targets = append(targets, dirTarget{ID: it.ParentID})
 	}
 
 	var out []Entry
-	seen := map[string]bool{}
+	var errs []string
+	used := map[string]bool{}
 	for _, t := range targets {
 		if t.ID == "" {
 			continue
 		}
 		files, err := adapter.ListFiles(t.ID, acc.Credentials)
 		if err != nil {
-			return nil, fmt.Errorf("读取网盘目录失败：%v", err)
+			errs = append(errs, fmt.Sprintf("读取网盘目录失败 %s: %v", it.Title, err))
+			continue
+		}
+		// 按文件 ID 排序保证同名冲突后缀的确定性
+		sort.Slice(files, func(i, j int) bool { return files[i].ID < files[j].ID })
+		var sInfo *medialib.SeasonInfo
+		if it.Category == "tv" {
+			for i := range it.Seasons {
+				if it.Seasons[i].Season == t.Season {
+					sInfo = &it.Seasons[i]
+					break
+				}
+			}
 		}
 		for _, f := range files {
 			if f.IsDir || !strmMediaExts[strings.ToLower(path.Ext(f.Name))] {
 				continue
 			}
-			name := StrmName(f.Name)
-			sp := path.Join(t.RelPath, name)
-			if seen[sp] {
+			mt := models.Movie
+			tpl := settings.Naming.Movie
+			if it.Category == "tv" {
+				mt = models.TV
+				tpl = settings.Naming.TV
+			}
+			parsed := matching.ParseMediaTitle(f.Name)
+			tags := parsed.Tags
+			if tags.Resolution == "" {
+				tags.Resolution = it.Resolution
+			}
+			if tags.Source == "" {
+				tags.Source = it.Source
+			}
+			in := metadata.OrganizeInput{
+				MediaType:    mt,
+				Title:        it.Title,
+				OriginalName: it.OriginalName,
+				Year:         it.Year,
+				TmdbID:       it.TmdbID,
+				Season:       t.Season,
+				Episode:      tags.Episode,
+				Tags:         tags,
+				Extension:    path.Ext(f.Name),
+			}
+			if mt == models.TV {
+				in.Season = t.Season
+				if in.Season <= 0 {
+					in.Season = tags.Season
+				}
+				if in.Episode <= 0 && sInfo != nil {
+					for _, ep := range sInfo.Episodes {
+						if strings.EqualFold(ep.FileName, f.Name) {
+							in.Episode = ep.Episode
+							break
+						}
+					}
+				}
+				if in.Episode <= 0 {
+					core.LogWarn("Strm", fmt.Sprintf("无法识别季集号，跳过 %s", f.Name))
+					continue
+				}
+				if sInfo != nil {
+					for _, ep := range sInfo.Episodes {
+						if ep.Episode == in.Episode {
+							in.EpisodeTitle = ep.Name
+							break
+						}
+					}
+				}
+			}
+			if in.Season <= 0 && mt == models.TV {
+				core.LogWarn("Strm", fmt.Sprintf("无法识别季号，跳过 %s", f.Name))
 				continue
 			}
-			seen[sp] = true
+			dirs, rendered := metadata.RenderNamingTemplate(mt, tpl, in)
+			renderedExt := path.Ext(rendered)
+			name := strings.TrimSuffix(rendered, renderedExt) + ".strm"
+			rel := path.Join(append(append([]string{}, dirs...), name)...)
+			for suffix := 2; used[rel]; suffix++ {
+				name = strings.TrimSuffix(rendered, renderedExt) + fmt.Sprintf("_%d.strm", suffix)
+				rel = path.Join(append(append([]string{}, dirs...), name)...)
+			}
+			used[rel] = true
 			out = append(out, Entry{
-				FileID:   f.ID,
-				FileName: f.Name,
-				StrmName: name,
-				StrmPath: sp,
-				FolderID: t.ID,
-				URL:      PlayURL(baseURL, it.AccountID, f.ID, f.Name),
-				Size:     f.Size,
+				AccountID: it.AccountID,
+				Category:  it.Category,
+				FileID:    f.ID,
+				FileName:  f.Name,
+				StrmName:  name,
+				StrmPath:  rel,
+				FolderID:  t.ID,
+				URL:       PlayURL(baseURL, it.AccountID, f.ID, f.Name),
+				Size:      f.Size,
 			})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StrmPath < out[j].StrmPath })
-	return out, nil
+	return out, errs
 }
 
-// ExportZip 将媒体库全部（或指定分类）已刮削作品的 .strm 文件按 Jellyfin 目录结构打包。
+// ExportZip 将媒体库全部（或指定分类）有效作品的 .strm 文件按 Jellyfin 目录结构打包。
 func ExportZip(category string, scrapedOnly bool, baseURL string) ([]byte, error) {
 	items, err := medialib.ListWith(category, "", scrapedOnly)
 	if err != nil {
 		return nil, err
 	}
+	entries, _ := CollectEntries(items, baseURL)
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	count := 0
-	for _, it := range items {
-		entries, err := BuildPlan(it.CacheKey, 0, baseURL)
+	for _, e := range entries {
+		prefix := "movies"
+		if e.Category == "tv" {
+			prefix = "tv"
+		}
+		fh := &zip.FileHeader{Name: prefix + "/" + e.StrmPath, Method: zip.Deflate}
+		fh.Flags |= 0x800 // UTF-8 文件名，避免中文目录在 Emby/Jellyfin 解压后乱码
+		f, err := zw.CreateHeader(fh)
 		if err != nil {
-			core.LogWarn("Strm", fmt.Sprintf("跳过 %s: %v", it.Title, err))
 			continue
 		}
-		for _, e := range entries {
-			fh := &zip.FileHeader{Name: e.StrmPath, Method: zip.Deflate}
-			fh.Flags |= 0x800 // UTF-8 文件名，避免中文目录在 Emby/Jellyfin 解压后乱码
-			f, err := zw.CreateHeader(fh)
-			if err != nil {
-				continue
-			}
-			_, _ = f.Write([]byte(e.URL + "\n"))
-			count++
-		}
+		_, _ = f.Write([]byte(e.URL + "\n"))
+		count++
 	}
 	if err := zw.Close(); err != nil {
 		return nil, err
