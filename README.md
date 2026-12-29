@@ -1,30 +1,66 @@
 <div align="center">
 
-<img src="./asset/logo.png" width="96" alt="PanShelve 图标">
+![PanShelve 图标](./asset/logo.png)
 
 # PanShelve
 
-**把网盘影视自动整理成 Jellyfin / Emby 媒体库，视频不占本地硬盘。**
+**把网盘影视自动整理成 Jellyfin / Emby 媒体库。**
 
 搜索与订阅 → 转存 → TMDB 刮削归位 → 生成 `.strm` → 直接播放
 
 </div>
 
-<p align="center">
-  <img src="./asset/flow.svg" width="100%" alt="PanShelve 工作流程：发现资源、转存网盘、TMDB 刮削归位、同步本地 strm、Jellyfin 播放">
+<p align="center">  
+  <img src="./asset/flow.svg" width="100%" alt="PanShelve 工作流程：发现资源、转存网盘、TMDB 刮削归位、同步本地 strm、Jellyfin 播放">  
 </p>
 
 ## 快速开始
 
-```bash
-cp .env.example .env
-mkdir -p ./data ./media/strm/movies ./media/strm/tv
-docker compose up -d --build
+### Docker Compose（推荐）
+
+使用已发布镜像 `jiage1229/panshelve:1.0.0`，新建 `docker-compose.yml`：
+
+```yaml
+services:
+  panshelve:
+    container_name: panshelve
+    image: jiage1229/panshelve:1.0.0
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    environment:
+      PUID: 1000   # 与宿主机目录属主一致（id -u / id -g）
+      PGID: 1000
+    volumes:
+      - ./data:/data  # 数据库、密钥与初始密码，务必备份
+      - ./media/strm/movies:/media/strm/movies  # strm 电影导出目录，供 Jellyfin / Emby 扫描
+      - ./media/strm/tv:/media/strm/tv  # strm 剧集导出目录，供 Jellyfin / Emby 扫描
+      - ./media/downloads/movies:/media/downloads/movies  # 「保存到本地」电影下载目录
+      - ./media/downloads/tv:/media/downloads/tv  # 「保存到本地」剧集下载目录
 ```
 
-打开 `http://<主机 IP>:8099`，初始密码在 `./data/.init_admin_password`（也可在 `.env` 中设 `INIT_ADMIN_PASSWORD`），首次登录需改密。
+```bash
+mkdir -p data media/strm/movies media/strm/tv media/downloads/movies media/downloads/tv
+docker compose up -d
+```
+
+打开 `http://<主机 IP>:8099`，初始密码在 `./data/.init_admin_password`（也可在 compose 中设置 `INIT_ADMIN_PASSWORD`），首次登录需改密。
 
 > 无需配置 `JWT_SECRET` 或对外基址：程序自动生成并持久化密钥到 `./data/.jwt_secret`（同时用于 JWT 签名与网盘凭据加密），`.strm` 播放地址自动取运行地址与端口。**请备份 `./data`**，丢失密钥需重新授权网盘。
+
+### 本地编译
+
+需要 Go ≥ 1.26、Node ≥ 22.5：
+
+```bash
+git clone https://github.com/JiageWang/PanShelve.git
+cd PanShelve
+npm ci && npm run build
+go build -o panshelve .
+./panshelve
+```
+
+默认使用 `./data` 保存数据库与密钥，监听 `8099`；开发热部署用 `npm run dev`（Vite 5173 代理 `/api`，Go 监听 `.go` 变更自动重启）。若需在 Docker 中从源码构建，在仓库目录执行 `docker compose up -d --build`。
 
 ## 三步接入 Jellyfin / Emby
 
@@ -34,28 +70,44 @@ docker compose up -d --build
 
 > 网页填写的是**容器内绝对路径**，必须与 `docker-compose.yml` 右侧挂载一致。`.strm` 内是带签名的稳定播放地址，播放时 PanShelve 实时换取网盘直链并透传 Range；只需保证 Jellyfin 能访问该地址。更换访问地址或端口后，点一次「立即同步」即可刷新。
 
-需要把影片永久留在本地？再挂载 `./media/downloads/movies`、`./media/downloads/tv`，并在「媒体根目录与本地映射」填入对应容器内路径，即可在媒体库详情点「保存到本地」（按原目录结构下载，支持断点续传）。
+**保存到本地**：在「系统设置 → 媒体根目录与本地映射」填入 compose 中已挂载的 `/media/downloads/movies`、`/media/downloads/tv`，即可在媒体库详情点「保存到本地」（按原目录结构下载，支持断点续传）。
+
+## 订阅频道
+
+「订阅频道」可单个添加 Telegram 公开频道，也可粘贴 JSON / 上传 `.json` 批量导入（重复自动跳过）：
+
+```json
+[
+  { "name": "115网盘资源分享频道", "id": "Lsp115" },
+  { "name": "我的频道", "url": "https://t.me/s/mychannel" }
+]
+```
+
+- `name`（或 `title` / `channel`）：频道名称，可省略，缺省用频道标识。
+- `id` 或 `url` 二选一：频道标识、`@alias`、`t.me/alias` 或完整 `https://t.me/s/alias`，均规范化为 `https://t.me/s/<alias>`。
+- 支持 `{"channels": [...]}` / `{"items": [...]}` 包装；`"enabled": false` 可在导入后禁用该频道。
 
 ## 界面
 
-<p align="center">
-  <img src="./asset/library.png" width="49%" alt="媒体库海报墙">
-  <img src="./asset/search.png" width="49%" alt="资源搜索与转存">
-</p>
-<p align="center">
-  <img src="./asset/season-detail.png" width="49%" alt="季详情与分集列表">
-  <img src="./asset/settings-strm.png" width="49%" alt="strm 目录与同步设置">
+<p align="center">  
+  <img src="./asset/library.png" width="49%" alt="媒体库海报墙">  
+  <img src="./asset/search.png" width="49%" alt="资源搜索与转存">  
+</p>  
+<p align="center">  
+  <img src="./asset/season-detail.png" width="49%" alt="季详情与分集列表">  
+  <img src="./asset/settings-strm.png" width="49%" alt="strm 目录与同步设置">  
 </p>
 
 <details>
+
 <summary>更多界面</summary>
 
-| 首页总览 | 作品详情 |
-| --- | --- |
+| 首页总览                    | 作品详情                           |
+| ----------------------- | ------------------------------ |
 | ![首页](./asset/home.png) | ![作品详情](./asset/tv-detail.png) |
 
-| 任务队列 | 网盘授权 | 系统设置 |
-| --- | --- | --- |
+| 任务队列                      | 网盘授权                        | 系统设置                          |
+| ------------------------- | --------------------------- | ----------------------------- |
 | ![任务队列](./asset/jobs.png) | ![网盘授权](./asset/drives.png) | ![系统设置](./asset/settings.png) |
 
 </details>
@@ -67,21 +119,33 @@ docker compose up -d --build
 - **播放**：按有效账号与扫描范围导出电影 / 剧集两个本地 `.strm` 目录，原子写入、定时同步；只清理由 PanShelve 生成的过期 `.strm`，不触碰用户文件。
 
 <details>
+
 <summary>环境变量与本地开发</summary>
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `PORT` | `8099` | 监听端口，也是 `.strm` 自动使用的端口 |
-| `PUID` / `PGID` | `1000` / `1000` | 与宿主机挂载目录属主一致（`id -u` / `id -g`） |
-| `INIT_ADMIN_USER` | `admin` | 初始管理员用户名 |
-| `INIT_ADMIN_PASSWORD` | 空（随机） | ≥8 位强密码；留空则生成随机密码并强制首登改密 |
-| `PROXY_URL` | 空 | 国内 NAS 访问 TMDB / Telegram 的代理 |
-| `TRUST_PROXY_HEADERS` | `0` | 仅可信反代下开启，采信 `X-Forwarded-*` |
-| `CORS_ORIGINS` | 空 | 额外允许的跨域来源，逗号分隔 |
-
-本地热部署：`npm ci && npm run dev`（Vite 5173 代理 `/api`，Go 8099 监听 `.go` 变更自动重启）。
+| 变量                    | 默认值             | 说明                                                 |
+| --------------------- | --------------- | -------------------------------------------------- |
+| `PORT`                | `8099`          | 监听端口，也是 `.strm` 自动使用的端口                            |
+| `PUID` / `PGID`       | `1000` / `1000` | 与宿主机挂载目录属主一致（`id -u` / `id -g`）                    |
+| `WRITABLE_DIRS`       | 空               | 可选兜底：挂载目录属主与 `PUID/PGID` 不一致时，启动时修正这些容器内目录属主（空格分隔） |
+| `INIT_ADMIN_USER`     | `admin`         | 初始管理员用户名                                           |
+| `INIT_ADMIN_PASSWORD` | 空（随机）           | ≥8 位强密码；留空则生成随机密码并强制首登改密                           |
+| `PROXY_URL`           | 空               | 国内 NAS 访问 TMDB / Telegram 的代理                      |
+| `TRUST_PROXY_HEADERS` | `0`             | 仅可信反代下开启，采信 `X-Forwarded-*`                        |
+| `CORS_ORIGINS`        | 空               | 额外允许的跨域来源，逗号分隔                                     |
 
 </details>
+
+## 鸣谢
+
+设计与实现参考了以下开源社区项目：
+
+- [LitePan](https://github.com/Ponphil/LitePan) — `.strm` 写入播放地址、播放网关换取网盘直链与 Range 代理
+- [CloudSaver](https://github.com/jiangrui1994/CloudSaver) — 订阅频道聚合搜索与网盘转存流程
+- [SmartStrm](https://github.com/Cp0204/SmartStrm) — 本地 `.strm` 目录同步与媒体库接入实践
+- [Quark-Auto-Save](https://github.com/Cp0204/quark-auto-save) — 自动转存与命名整理思路
+- [OpenList](https://github.com/OpenListTeam/OpenList) — 多网盘目录与直链生态
+
+目录规范遵循 [Jellyfin](https://github.com/jellyfin/jellyfin) / [Emby](https://emby.media/)，元数据来自 [TMDB](https://www.themoviedb.org/)。感谢所有提出建议与反馈的用户。
 
 ## 安全与免责
 

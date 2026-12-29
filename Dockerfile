@@ -21,7 +21,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 
 # Stage 3: 极简运行时镜像（不内置浏览器，授权由用户访问页面的浏览器完成）
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata gosu unzip \
+RUN apk add --no-cache ca-certificates tzdata su-exec \
     && adduser -D -u 1000 appuser
 COPY --from=go-builder /out/panshelve /usr/local/bin/panshelve
 RUN printf '%s\n' \
@@ -32,7 +32,7 @@ RUN printf '%s\n' \
     '  for d in $WRITABLE_DIRS; do' \
     '    [ -d "$d" ] && chown "$PUID:$PGID" "$d" 2>/dev/null || true' \
     '  done' \
-    '  exec gosu "$PUID:$PGID" /usr/local/bin/panshelve' \
+    '  exec su-exec "$PUID:$PGID" /usr/local/bin/panshelve' \
     'fi' \
     'exec /usr/local/bin/panshelve' \
     > /usr/local/bin/entrypoint.sh && chmod +x /usr/local/bin/entrypoint.sh
