@@ -9,7 +9,6 @@
 
 # 依赖包
 node_modules/
-/web/node_modules/
 
 # 运行时数据库与本地数据
 *.db
@@ -18,6 +17,7 @@ node_modules/
 *.sqlite
 *.sqlite3
 /data/
+/media/
 /internal/**/data/
 
 # 环境变量与密钥
@@ -34,5 +34,18 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# WorkBuddy 本地会话数据
+# 临时截图（README 展示图统一放在 asset/）
+/screenshots/
+
+# CI、文档与 Agent / Skill 工作目录
+/.github/
+/docs/
 .workbuddy/
+.superpowers/
+/skills/
+/.skills/
+.claude/
+.agents/
+.agent/
+.codex/
+.cursor/

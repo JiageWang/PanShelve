@@ -27,6 +27,8 @@ jobs:
           print('\n'.join(bad))
           sys.exit(1 if bad else 0)
           PY
+      - name: 确保 web/dist 存在（go:embed）
+        run: mkdir -p web/dist && printf '<!doctype html>\n' > web/dist/index.html
       - run: go vet ./...
       - run: go test ./... -count=1
 

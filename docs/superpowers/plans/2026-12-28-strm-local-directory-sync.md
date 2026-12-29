@@ -1,5 +1,7 @@
 # STRM 本地双目录导出与定时同步 Implementation Plan
 
+> **历史计划（部分已作废）**：2026-12-29 参照 LitePan 模式恢复播放网关，`.strm` 内容写入带签名的稳定播放地址（自动取运行地址与端口，无需配置对外基址）；M3U 与网盘挂载根路径相关步骤已失效，详见 `README.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用电影/剧集两个独立本地目录导出媒体库有效资源的 `.strm` 文件树（按当前 Jellyfin 目录与命名模板），定时同步更新，并在设置页移除 M3U 地址、移除媒体根目录示例框。
