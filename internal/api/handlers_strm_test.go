@@ -45,13 +45,18 @@ func TestStrmSyncEndpoints(t *testing.T) {
 		t.Fatalf("未登录查询状态应返回 401，实际 %d", rec.Code)
 	}
 
+	s := db.GetSettings()
+	s.Strm.LocalMovieRoot, s.Strm.LocalTVRoot = "", ""
+	if err := db.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
 	rec = httptest.NewRecorder()
 	guard(handleStrmSync)(rec, authed(httptest.NewRequest(http.MethodPost, "/api/strm/sync", nil)))
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "本地 strm 映射目录") {
 		t.Fatalf("未配置导出目录同步应返回 400，实际 %d %s", rec.Code, rec.Body.String())
 	}
 
-	s := db.GetSettings()
+	s = db.GetSettings()
 	s.Strm.LocalMovieRoot = t.TempDir()
 	if err := db.SaveSettings(s); err != nil {
 		t.Fatal(err)

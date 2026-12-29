@@ -297,7 +297,7 @@ func handleTmdbPoster(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	res, err := core.DoRequest("GET", "https://image.tmdb.org/t/p/w185"+path, nil, nil, 10*time.Second)
+	res, err := core.DoRequestProxied("GET", "https://image.tmdb.org/t/p/w185"+path, nil, nil, 10*time.Second)
 	if err != nil || res.Status >= 400 {
 		http.NotFound(w, r)
 		return

@@ -14,9 +14,9 @@ services:
 
       # ── 初始管理员账号（仅首次建库时生效，之后在网页「登录 / 修改密码」中变更）──
       INIT_ADMIN_USER: "${INIT_ADMIN_USER:-admin}"
-      # 留空更安全：自动生成 18 位随机密码写入 /data/.init_admin_password（0600），首次登录强制改密
-      # 自定义：在 .env 中填写 ≥8 位强密码（不得为示例密码）；修改该变量不会重置已存在的账号密码
-      INIT_ADMIN_PASSWORD: "${INIT_ADMIN_PASSWORD:-}"
+      # 初始管理员密码（≥8 位且非占位符）：显式设置后首次登录无需强制改密；
+      # 仅首次建库生效，之后在网页「系统设置 → 管理员密码」修改，改该变量不会重置已有账号
+      INIT_ADMIN_PASSWORD: "${INIT_ADMIN_PASSWORD:-panshelve2026}"
 
       # ── 反向代理（可选）──
       # .strm 播放地址自动取运行地址与端口，无需配置对外基址；

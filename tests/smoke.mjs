@@ -92,7 +92,8 @@ async function main() {
   const settings = await req('/api/settings');
   check('默认配置', settings.naming.movie === '{title}.{year}.{resolution}' && settings.naming.tv.includes('S{season:02d}E{episode:02d}') && !settings.mediaPaths);
   check('默认媒体根目录', settings.paths?.movieRoot === '/PanShelve/movies' && settings.paths?.tvRoot === '/PanShelve/tv', JSON.stringify(settings.paths));
-  check('本地根目录映射默认留空', !settings.paths?.localMovieRoot && !settings.paths?.localTVRoot, JSON.stringify(settings.paths));
+  check('本地根目录映射默认与 compose 一致', settings.paths?.localMovieRoot === '/media/downloads/movies' && settings.paths?.localTVRoot === '/media/downloads/tv', JSON.stringify(settings.paths));
+  check('strm 目录默认与 compose 一致', settings.strm?.localMovieRoot === '/media/strm/movies' && settings.strm?.localTVRoot === '/media/strm/tv', JSON.stringify(settings.strm));
   check('无僵尸设置块', !settings.mediaPaths && !settings.mediaServer && !settings.matchRules);
 
   // 自定义电影/剧集根目录与本地映射：路径清洗与新路径预览生效，随后恢复默认
@@ -109,7 +110,7 @@ async function main() {
   });
   check('预览路径跟随自定义剧集根目录', String(customPreview.fullPath || '').startsWith('媒体/剧集/'), JSON.stringify(customPreview));
   await req('/api/settings', {
-    method: 'PUT', body: JSON.stringify({ ...settings, paths: { movieRoot: '/PanShelve/movies', tvRoot: '/PanShelve/tv', localMovieRoot: '', localTVRoot: '' } }),
+    method: 'PUT', body: JSON.stringify({ ...settings, paths: { ...settings.paths, movieRoot: '/PanShelve/movies', tvRoot: '/PanShelve/tv', localMovieRoot: '/media/downloads/movies', localTVRoot: '/media/downloads/tv' } }),
   });
 
   const namingPresets = await req('/api/settings/naming/presets');

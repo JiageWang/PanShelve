@@ -19,6 +19,7 @@ import (
 type fakeAdapter struct {
 	files   []drives.DriveFile
 	link    *drives.DownloadLink
+	linkFn  func() *drives.DownloadLink
 	linkHit int32
 	written map[string]string
 }
@@ -36,6 +37,9 @@ func (f *fakeAdapter) ListFiles(string, drives.Credentials) ([]drives.DriveFile,
 }
 func (f *fakeAdapter) GetDownloadUrl(string, drives.Credentials, map[string]string) (*drives.DownloadLink, error) {
 	atomic.AddInt32(&f.linkHit, 1)
+	if f.linkFn != nil {
+		return f.linkFn(), nil
+	}
 	return f.link, nil
 }
 func (f *fakeAdapter) CheckAuth(drives.Credentials) (drives.AuthCheckResult, error) {
@@ -59,6 +63,10 @@ func setupDB(t *testing.T) {
 	if err := db.Init(); err != nil {
 		t.Fatal(err)
 	}
+	linkMu.Lock()
+	links = map[string]cacheEntry{}
+	flights = map[string]*linkFlight{}
+	linkMu.Unlock()
 	t.Cleanup(func() {
 		core.FlushLogs()
 		if db.DB != nil {
@@ -189,5 +197,112 @@ func TestStreamForwardsRangeAndHeaders(t *testing.T) {
 	Stream(rec, req, 1, "f1", "dune.mp4")
 	if rec.Code != http.StatusPartialContent || rec.Body.String() != "world" || rec.Header().Get("Content-Range") != "bytes 6-10/100" {
 		t.Fatalf("Range 代理结果不符: code=%d body=%q range=%q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Range"))
+	}
+}
+
+func TestStreamParallelLargeRange(t *testing.T) {
+	oldMin, oldChunk, oldWorkers := parallelPlayMinBytes, parallelPlayChunk, parallelPlayWorkers
+	parallelPlayMinBytes, parallelPlayChunk, parallelPlayWorkers = 512, 64, 3
+	defer func() {
+		parallelPlayMinBytes, parallelPlayChunk, parallelPlayWorkers = oldMin, oldChunk, oldWorkers
+	}()
+
+	setupDB(t)
+	payload := strings.Repeat("strm-parallel-data-", 200)
+	var hits int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		rng := r.Header.Get("Range")
+		if !strings.HasPrefix(rng, "bytes=") {
+			http.Error(w, "range required", 400)
+			return
+		}
+		parts := strings.SplitN(strings.TrimPrefix(rng, "bytes="), "-", 2)
+		from, _ := strconv.Atoi(parts[0])
+		to := len(payload) - 1
+		if parts[1] != "" {
+			if n, err := strconv.Atoi(parts[1]); err == nil && n < to {
+				to = n
+			}
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.Itoa(from)+"-"+strconv.Itoa(to)+"/"+strconv.Itoa(len(payload)))
+		w.Header().Set("Content-Type", "video/mp4")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte(payload[from : to+1]))
+	}))
+	defer upstream.Close()
+	adapter := &fakeAdapter{link: &drives.DownloadLink{URL: upstream.URL}}
+	insertAccountAndItem(t, adapter, "movie", "CloudMediaHub/movies/沙丘 (2021)", "d1", "[]")
+
+	req := httptest.NewRequest("GET", "/api/strm/play?a=1&f=f1&s="+Sign(1, "f1"), nil)
+	req.Header.Set("Range", "bytes=0-")
+	rec := httptest.NewRecorder()
+	Stream(rec, req, 1, "f1", "dune.mp4")
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != payload {
+		t.Fatalf("并发播放输出不一致: code=%d len=%d want=%d", rec.Code, rec.Body.Len(), len(payload))
+	}
+	if rec.Header().Get("Content-Range") != "bytes 0-"+strconv.Itoa(len(payload)-1)+"/"+strconv.Itoa(len(payload)) {
+		t.Fatalf("响应头 Content-Range 异常: %q", rec.Header().Get("Content-Range"))
+	}
+	if hits < 3 {
+		t.Fatalf("大区间应并发请求多个 Range，实际 %d 次", hits)
+	}
+}
+
+func TestStreamParallelUsesRefreshedLink(t *testing.T) {
+	oldMin, oldChunk, oldWorkers := parallelPlayMinBytes, parallelPlayChunk, parallelPlayWorkers
+	parallelPlayMinBytes, parallelPlayChunk, parallelPlayWorkers = 512, 64, 3
+	defer func() {
+		parallelPlayMinBytes, parallelPlayChunk, parallelPlayWorkers = oldMin, oldChunk, oldWorkers
+	}()
+
+	setupDB(t)
+	payload := strings.Repeat("strm-refresh-data-", 200)
+	var expiredHits, freshHits int32
+	expired := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&expiredHits, 1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer expired.Close()
+	fresh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&freshHits, 1)
+		rng := r.Header.Get("Range")
+		if !strings.HasPrefix(rng, "bytes=") {
+			http.Error(w, "range required", http.StatusBadRequest)
+			return
+		}
+		parts := strings.SplitN(strings.TrimPrefix(rng, "bytes="), "-", 2)
+		from, _ := strconv.Atoi(parts[0])
+		to := len(payload) - 1
+		if parts[1] != "" {
+			if n, err := strconv.Atoi(parts[1]); err == nil && n < to {
+				to = n
+			}
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.Itoa(from)+"-"+strconv.Itoa(to)+"/"+strconv.Itoa(len(payload)))
+		w.Header().Set("Content-Type", "video/mp4")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte(payload[from : to+1]))
+	}))
+	defer fresh.Close()
+
+	var calls int32
+	adapter := &fakeAdapter{linkFn: func() *drives.DownloadLink {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			return &drives.DownloadLink{URL: expired.URL}
+		}
+		return &drives.DownloadLink{URL: fresh.URL}
+	}}
+	insertAccountAndItem(t, adapter, "movie", "CloudMediaHub/movies/沙丘 (2021)", "d1", "[]")
+
+	req := httptest.NewRequest("GET", "/api/strm/play?a=1&f=f1&s="+Sign(1, "f1"), nil)
+	req.Header.Set("Range", "bytes=0-")
+	rec := httptest.NewRecorder()
+	Stream(rec, req, 1, "f1", "dune.mp4")
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != payload {
+		t.Fatalf("直链刷新后并发播放输出不一致: code=%d len=%d want=%d", rec.Code, rec.Body.Len(), len(payload))
+	}
+	if atomic.LoadInt32(&expiredHits) != 1 || atomic.LoadInt32(&freshHits) < 3 {
+		t.Fatalf("刷新后分片应使用新直链: expired=%d fresh=%d", atomic.LoadInt32(&expiredHits), atomic.LoadInt32(&freshHits))
 	}
 }

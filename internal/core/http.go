@@ -49,6 +49,9 @@ func newTransport(proxyStr string) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
 	t.TLSHandshakeTimeout = tlsHandshakeTO
+	// 播放与下载会并发拉取同一 CDN 的多个 Range，默认 MaxIdleConnsPerHost=2 会导致频繁重建 TLS 连接。
+	t.MaxIdleConns = 200
+	t.MaxIdleConnsPerHost = 16
 	t.Proxy = nil
 	if proxyStr == "" {
 		return t
@@ -175,7 +178,14 @@ func cachedTransport(proxyStr string) *http.Transport {
 	return t
 }
 
+// HTTPClient 返回直连客户端：网盘 API、登录授权、文件下载与播放均直连，不经代理。
 func HTTPClient() *http.Client {
+	return httpClient
+}
+
+// ProxiedClient 返回代理客户端，仅供搜索资源（Telegram 频道）与元数据刮削（TMDB / 豆瓣）使用。
+// 未启用代理时与直连客户端一致。
+func ProxiedClient() *http.Client {
 	u := proxyURL()
 	if u == "" {
 		return httpClient
@@ -183,11 +193,10 @@ func HTTPClient() *http.Client {
 	return &http.Client{Transport: cachedTransport(u), Timeout: defaultHTTPTO, CheckRedirect: httpClient.CheckRedirect}
 }
 
-// StreamClient 返回无整体超时的流式客户端，供 strm 视频转发使用。
+// StreamClient 返回无整体超时的直连流式客户端，供 strm 播放与本地下载使用。
 // 连接与 TLS 握手超时仍由 Transport 控制，避免大文件播放中途被默认 45s 上限截断。
 func StreamClient() *http.Client {
-	c := HTTPClient()
-	return &http.Client{Transport: c.Transport, CheckRedirect: c.CheckRedirect}
+	return &http.Client{Transport: httpClient.Transport, CheckRedirect: httpClient.CheckRedirect}
 }
 
 // FriendlyNetError 将网络超时/连接失败转换为可读的中文提示，指导用户检查网络或配置代理。
@@ -225,26 +234,36 @@ func DoRequest(method, target string, headers map[string]string, body []byte, ti
 	return DoRequestCtx(context.Background(), method, target, headers, body, timeout)
 }
 
+// DoRequestProxied 与 DoRequest 相同，但仅用于搜索资源与刮削元数据，允许走设置页代理。
+func DoRequestProxied(method, target string, headers map[string]string, body []byte, timeout time.Duration) (Resp, error) {
+	return DoRequestCtxProxied(context.Background(), method, target, headers, body, timeout)
+}
+
 // DoRequestNoRedirect 不跟随 3xx，用于需要读取原始 Set-Cookie/JSON 的登录换票接口。
 func DoRequestNoRedirect(method, target string, headers map[string]string, body []byte, timeout time.Duration) (Resp, error) {
 	return doRequest(context.Background(), method, target, headers, body, timeout, func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
-	}, "")
+	}, "", false)
 }
 
 // DoRequestCtx 支持通过 ctx 取消请求（例如搜索整体超时时中断慢频道），
-// timeout 为单次请求超时；两者任一先到即终止。
+// timeout 为单次请求超时；两者任一先到即终止。默认直连。
 func DoRequestCtx(ctx context.Context, method, target string, headers map[string]string, body []byte, timeout time.Duration) (Resp, error) {
-	return doRequest(ctx, method, target, headers, body, timeout, nil, "")
+	return doRequest(ctx, method, target, headers, body, timeout, nil, "", false)
+}
+
+// DoRequestCtxProxied 是 DoRequestCtx 的代理版本，仅供搜索资源与元数据刮削调用。
+func DoRequestCtxProxied(ctx context.Context, method, target string, headers map[string]string, body []byte, timeout time.Duration) (Resp, error) {
+	return doRequest(ctx, method, target, headers, body, timeout, nil, "", true)
 }
 
 // DoRequestViaProxy 使用临时代理发起单次请求，不修改全局代理配置，
 // 供设置页「测试 Telegram 连接」在未保存表单时试连使用。
 func DoRequestViaProxy(ctx context.Context, proxyStr, method, target string, headers map[string]string, body []byte, timeout time.Duration) (Resp, error) {
-	return doRequest(ctx, method, target, headers, body, timeout, nil, normalizeProxy(proxyStr))
+	return doRequest(ctx, method, target, headers, body, timeout, nil, normalizeProxy(proxyStr), true)
 }
 
-func doRequest(ctx context.Context, method, target string, headers map[string]string, body []byte, timeout time.Duration, checkRedirect func(*http.Request, []*http.Request) error, proxyOverride string) (Resp, error) {
+func doRequest(ctx context.Context, method, target string, headers map[string]string, body []byte, timeout time.Duration, checkRedirect func(*http.Request, []*http.Request) error, proxyOverride string, useProxy bool) (Resp, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -260,6 +279,9 @@ func doRequest(ctx context.Context, method, target string, headers map[string]st
 	// 始终复制客户端再修改字段：DoRequestNoRedirect 会改变 CheckRedirect，
 	// 直接修改共享的全局 httpClient 会污染其它请求并引发并发数据竞争。
 	base := HTTPClient()
+	if useProxy {
+		base = ProxiedClient()
+	}
 	c := *base
 	if checkRedirect != nil {
 		c.CheckRedirect = checkRedirect

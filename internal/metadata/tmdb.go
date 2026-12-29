@@ -99,7 +99,7 @@ func tmdbGet(endpoint string, params url.Values, dst any) error {
 	if ok && time.Since(hit.at) < 24*time.Hour {
 		return json.Unmarshal(hit.value, dst)
 	}
-	res, err := core.DoRequest("GET", target, nil, nil, 15*time.Second)
+	res, err := core.DoRequestProxied("GET", target, nil, nil, 15*time.Second)
 	if err != nil {
 		return err
 	}

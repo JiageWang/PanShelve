@@ -1,14 +1,19 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"panshelve/internal/core"
 	"panshelve/internal/db"
 	"panshelve/internal/drives"
+	"panshelve/internal/strm"
 )
 
 // errJobCancelled 表示任务被用户主动删除，执行链路应立即退出，
@@ -44,6 +49,9 @@ func DeleteJob(id int64) error {
 	}
 	if err := deleteJobCloud(j); err != nil {
 		core.LogWarn("Pipeline", fmt.Sprintf("删除任务 #%d 的网盘文件失败: %v", id, err))
+	}
+	if err := deleteJobLocal(j); err != nil {
+		core.LogWarn("Pipeline", fmt.Sprintf("删除任务 #%d 的本地下载文件失败: %v", id, err))
 	}
 	if _, err := db.DB.Exec("DELETE FROM jobs WHERE id = ?", id); err != nil {
 		return err
@@ -126,6 +134,62 @@ func deleteJobCloud(j Job) error {
 
 	// 2) temp 中可能残留的落地文件：已归位时该 fid 通常已不存在，网盘接口按幂等成功处理。
 	deleteTempFile(cp.RemoteFile)
+	return nil
+}
+
+// deleteJobLocal 删除「保存到本地」任务已落地的文件，并清理因此变空的父目录。
+// 仅删除任务清单内且经 SafeJoinLocal 校验的路径，绝不删除 localRoot 本身。
+func deleteJobLocal(j Job) error {
+	if j.Type != JobTypeLocalDownload || j.Payload == nil {
+		return nil
+	}
+	root := payloadStr(j.Payload, "localRoot")
+	if root == "" {
+		return nil
+	}
+	raw, ok := j.Payload["files"]
+	if !ok {
+		return nil
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	var files []LocalDownloadFile
+	if err := json.Unmarshal(b, &files); err != nil {
+		return err
+	}
+	cleanRoot := filepath.Clean(root)
+	dirs := map[string]bool{}
+	removed := 0
+	for _, f := range files {
+		dest, err := strm.SafeJoinLocal(cleanRoot, f.RelPath)
+		if err != nil {
+			continue
+		}
+		if err := os.Remove(dest); err != nil {
+			if !os.IsNotExist(err) {
+				core.LogWarn("Pipeline", fmt.Sprintf("删除任务本地文件失败 %s: %v", dest, err))
+			}
+			continue
+		}
+		removed++
+		for dir := filepath.Dir(dest); dir != cleanRoot && strings.HasPrefix(dir, cleanRoot+string(os.PathSeparator)); dir = filepath.Dir(dir) {
+			dirs[dir] = true
+		}
+	}
+	// 按路径长度降序清理空目录，避免留下层层空壳
+	list := make([]string, 0, len(dirs))
+	for d := range dirs {
+		list = append(list, d)
+	}
+	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
+	for _, d := range list {
+		_ = os.Remove(d) // 目录非空时失败属正常，忽略
+	}
+	if removed > 0 {
+		core.LogInfo("Pipeline", "删除任务时已同步删除本地文件", map[string]any{"jobId": j.ID, "count": removed, "root": cleanRoot})
+	}
 	return nil
 }
 

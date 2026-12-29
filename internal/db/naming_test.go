@@ -72,6 +72,16 @@ func TestPathsConfigNormalizeAndTempRoot(t *testing.T) {
 	}
 }
 
+func TestDefaultSettingsLocalPathsMatchCompose(t *testing.T) {
+	s := DefaultSettings()
+	if s.Paths.LocalMovieRoot != "/media/downloads/movies" || s.Paths.LocalTVRoot != "/media/downloads/tv" {
+		t.Fatalf("本地下载默认路径与 compose volumes 不一致: %+v", s.Paths)
+	}
+	if s.Strm.LocalMovieRoot != "/media/strm/movies" || s.Strm.LocalTVRoot != "/media/strm/tv" {
+		t.Fatalf("strm 默认路径与 compose volumes 不一致: %+v", s.Strm)
+	}
+}
+
 func TestCleanLocalPathRoot(t *testing.T) {
 	cases := map[string]string{
 		"/Volumes/Media/Movies": "/Volumes/Media/Movies",
@@ -134,5 +144,34 @@ func TestUpgradeLegacyPaths(t *testing.T) {
 	got := GetSettings().Paths
 	if got.MovieRoot != "/CloudMediaHub/movies" || got.TVRoot != "/我的剧集" {
 		t.Fatalf("自定义路径被误改: %+v", got)
+	}
+}
+
+func TestMigrateDefaultLocalPaths(t *testing.T) {
+	old := config.C.DataDir
+	config.C.DataDir = t.TempDir()
+	if err := Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = DB.Close(); config.C.DataDir = old }()
+
+	// 存量库空路径应补齐 compose 默认目录，已自定义的路径保持原样
+	legacy := DefaultSettings()
+	legacy.Paths.LocalMovieRoot, legacy.Paths.LocalTVRoot = "", ""
+	legacy.Strm.LocalMovieRoot, legacy.Strm.LocalTVRoot = "", ""
+	legacy.Paths.MovieRoot = "/我的网盘/电影"
+	if err := SaveSettings(legacy); err != nil {
+		t.Fatal(err)
+	}
+	migrateDefaultLocalPaths()
+	s := GetSettings()
+	if s.Paths.LocalMovieRoot != DefaultLocalMovieRoot || s.Paths.LocalTVRoot != DefaultLocalTVRoot {
+		t.Fatalf("本地下载默认路径未补齐: %+v", s.Paths)
+	}
+	if s.Strm.LocalMovieRoot != DefaultStrmMovieRoot || s.Strm.LocalTVRoot != DefaultStrmTVRoot {
+		t.Fatalf("strm 默认路径未补齐: %+v", s.Strm)
+	}
+	if s.Paths.MovieRoot != "/我的网盘/电影" {
+		t.Fatalf("自定义网盘根目录被误改: %+v", s.Paths)
 	}
 }

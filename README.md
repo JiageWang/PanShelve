@@ -18,19 +18,21 @@
 
 ### Docker Compose（推荐）
 
-使用已发布镜像 `jiage1229/panshelve:1.0.0`，新建 `docker-compose.yml`：
+使用已发布镜像 `jiage1229/panshelve:1.0.1`，新建 `docker-compose.yml`：
 
 ```yaml
 services:
   panshelve:
     container_name: panshelve
-    image: jiage1229/panshelve:1.0.0
+    image: jiage1229/panshelve:1.0.1
     restart: unless-stopped
     ports:
       - "8099:8099"
     environment:
       PUID: 1000   # 与宿主机目录属主一致（id -u / id -g）
       PGID: 1000
+      INIT_ADMIN_USER: "admin"
+      INIT_ADMIN_PASSWORD: "panshelve2026"  # ≥8 位，首次登录无需改密
     volumes:
       - ./data:/data  # 数据库、密钥与初始密码，务必备份
       - ./media/strm/movies:/media/strm/movies  # strm 电影导出目录，供 Jellyfin / Emby 扫描
@@ -44,7 +46,7 @@ mkdir -p data media/strm/movies media/strm/tv media/downloads/movies media/downl
 docker compose up -d
 ```
 
-打开 `http://<主机 IP>:8099`，初始密码在 `./data/.init_admin_password`（也可在 compose 中设置 `INIT_ADMIN_PASSWORD`），首次登录需改密。
+打开 `http://<主机 IP>:8099`，用 `admin` / `panshelve2026` 登录，首次登录无需改密，系统设置中的本地目录也已默认对齐上述 `volumes`，开箱即用（存量库升级时空路径会自动补齐）。账号密码仅首次建库生效，之后可在「系统设置 → 管理员密码」修改；部署到公网前请务必改掉默认密码。
 
 > 无需配置 `JWT_SECRET` 或对外基址：程序自动生成并持久化密钥到 `./data/.jwt_secret`（同时用于 JWT 签名与网盘凭据加密），`.strm` 播放地址自动取运行地址与端口。**请备份 `./data`**，丢失密钥需重新授权网盘。
 
@@ -66,11 +68,11 @@ go build -o panshelve .
 
 1. **绑定网盘**：「网盘授权」扫码或导入凭据，支持夸克 / 百度 / 115 / 阿里云盘（每种网盘一个账号，后台自动续签）。
 2. **填 TMDB API Key**：「系统设置 → 元数据刮削」，用于获取标题、海报、季集与官方集名。
-3. **同步 strm**：填写容器内电影 / 剧集 strm 目录（如 `/media/strm/movies`、`/media/strm/tv`），点「立即同步」；在 Jellyfin / Emby 中把宿主机 `./media/strm/movies`、`./media/strm/tv` 分别添加为电影库和剧集库。
+3. **同步 strm**：默认已对齐 `/media/strm/movies`、`/media/strm/tv`，点「立即同步」；在 Jellyfin / Emby 中把宿主机 `./media/strm/movies`、`./media/strm/tv` 分别添加为电影库和剧集库。
 
-> 网页填写的是**容器内绝对路径**，必须与 `docker-compose.yml` 右侧挂载一致。`.strm` 内是带签名的稳定播放地址，播放时 PanShelve 实时换取网盘直链并透传 Range；只需保证 Jellyfin 能访问该地址。更换访问地址或端口后，点一次「立即同步」即可刷新。
+> 网页填写的是**容器内绝对路径**，默认与 `docker-compose.yml` 挂载一致；如自定义需保持两侧一致。`.strm` 内是带签名的稳定播放地址，播放时 PanShelve 实时换取网盘直链并透传 Range；只需保证 Jellyfin 能访问该地址。更换访问地址或端口后，点一次「立即同步」即可刷新。
 
-**保存到本地**：在「系统设置 → 媒体根目录与本地映射」填入 compose 中已挂载的 `/media/downloads/movies`、`/media/downloads/tv`，即可在媒体库详情点「保存到本地」（按原目录结构下载，支持断点续传）。
+**保存到本地**：默认已映射 `/media/downloads/movies`、`/media/downloads/tv`，在媒体库详情点「保存到本地」即可（按原目录结构下载，支持断点续传）。
 
 ## 订阅频道
 
@@ -115,7 +117,7 @@ go build -o panshelve .
 ## 核心能力
 
 - **收片**：订阅 Telegram 公开频道 + 关键词聚合搜索 + 粘贴分享链接直转，入索引前验链去重、按画质评分排序。
-- **整理**：TMDB 刮削，按 Jellyfin 规范目录（`电影名 (年份)/`、`剧名 (年份)/Season 01/`）与自定义命名模板自动重命名归位；中断任务支持暂停、继续与失败重试。
+- **整理**：TMDB 刮削，按 Jellyfin 规范目录（`电影名 (年份)/`、`剧名 (年份)/Season 01/`）与自定义命名模板自动重命名归位；转存进度按「转存中 → 刮削中 → 重命名 → 已完成」四阶段展示（网盘云端复制无实时字节进度），完成后自动扫描网盘并刮削；中断任务支持暂停、继续与失败重试。
 - **播放**：按有效账号与扫描范围导出电影 / 剧集两个本地 `.strm` 目录，原子写入、定时同步；只清理由 PanShelve 生成的过期 `.strm`，不触碰用户文件。
 
 <details>
@@ -128,7 +130,7 @@ go build -o panshelve .
 | `PUID` / `PGID`       | `1000` / `1000` | 与宿主机挂载目录属主一致（`id -u` / `id -g`）                    |
 | `WRITABLE_DIRS`       | 空               | 可选兜底：挂载目录属主与 `PUID/PGID` 不一致时，启动时修正这些容器内目录属主（空格分隔） |
 | `INIT_ADMIN_USER`     | `admin`         | 初始管理员用户名                                           |
-| `INIT_ADMIN_PASSWORD` | 空（随机）           | ≥8 位强密码；留空则生成随机密码并强制首登改密                           |
+| `INIT_ADMIN_PASSWORD` | `panshelve2026`  | 初始管理员密码（≥8 位且非占位符）；显式设置则首登无需改密，留空则生成随机密码并强制首登改密 |
 | `PROXY_URL`           | 空               | 国内 NAS 访问 TMDB / Telegram 的代理                      |
 | `TRUST_PROXY_HEADERS` | `0`             | 仅可信反代下开启，采信 `X-Forwarded-*`                        |
 | `CORS_ORIGINS`        | 空               | 额外允许的跨域来源，逗号分隔                                     |

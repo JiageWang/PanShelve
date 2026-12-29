@@ -70,6 +70,7 @@ func handleDeleteMediaLibrary(w http.ResponseWriter, r *http.Request) {
 			cacheFile := filepath.Join(config.C.DataDir, "medialib", "posters", key+".jpg")
 			_ = os.Remove(cacheFile)
 		}
+		strm.ClearLinkCache(it.AccountID)
 		core.Bus.Publish("medialib", map[string]any{"action": "season_deleted", "key": key, "title": it.Title, "season": season})
 		writeJSON(w, 200, map[string]any{"ok": true, "deletedCloud": deletedCloud, "showRemoved": lastSeason})
 		return
@@ -97,6 +98,7 @@ func handleDeleteMediaLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheFile := filepath.Join(config.C.DataDir, "medialib", "posters", key+".jpg")
 	_ = os.Remove(cacheFile)
+	strm.ClearLinkCache(it.AccountID)
 	core.Bus.Publish("medialib", map[string]any{"action": "deleted", "key": key, "title": it.Title})
 	writeJSON(w, 200, map[string]any{"ok": true, "deletedCloud": deletedCloud})
 }
@@ -150,7 +152,7 @@ func handleMediaPoster(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(data)
 		return
 	}
-	res, err := core.DoRequest("GET", target, headers, nil, 15*time.Second)
+	res, err := core.DoRequestProxied("GET", target, headers, nil, 15*time.Second)
 	if err != nil || res.Status != 200 || len(res.RawBody) < 100 {
 		http.NotFound(w, r)
 		return

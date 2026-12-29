@@ -88,6 +88,12 @@ const (
 	DefaultTVRoot    = "/PanShelve/tv"
 	DefaultTempRoot  = "/PanShelve/temp"
 
+	// 本地默认路径与 docker-compose.yml 的 volumes 挂载保持一致，首次登录无需手动配置。
+	DefaultLocalMovieRoot = "/media/downloads/movies"
+	DefaultLocalTVRoot    = "/media/downloads/tv"
+	DefaultStrmMovieRoot  = "/media/strm/movies"
+	DefaultStrmTVRoot     = "/media/strm/tv"
+
 	// LegacyDefaultMovieRoot/LegacyDefaultTVRoot 是历史默认路径，仅用于一次性配置升级与旧路径识别。
 	LegacyDefaultMovieRoot = "/CloudMediaHub/movies"
 	LegacyDefaultTVRoot    = "/CloudMediaHub/tv"
@@ -288,8 +294,14 @@ func DefaultSettings() Settings {
 			RefreshDriveCron: "0 */6 * * *", MaxConcurrentDownload: 2, AutoRetryLimit: 3,
 		},
 		Naming: DefaultNaming(),
-		Paths:  DefaultPaths(),
-		Strm:   StrmConfig{Enabled: true, SyncCron: DefaultStrmSyncCron},
+		Paths: PathsConfig{
+			MovieRoot: DefaultMovieRoot, TVRoot: DefaultTVRoot,
+			LocalMovieRoot: DefaultLocalMovieRoot, LocalTVRoot: DefaultLocalTVRoot,
+		},
+		Strm: StrmConfig{
+			Enabled: true, SyncCron: DefaultStrmSyncCron,
+			LocalMovieRoot: DefaultStrmMovieRoot, LocalTVRoot: DefaultStrmTVRoot,
+		},
 	}
 }
 
@@ -514,8 +526,46 @@ func Init() error {
 			slog.Debug("忽略旧字段清理失败", "column", col, "error", err)
 		}
 	}
+	// 存量库升级：补齐与 compose volumes 对齐的空本地/strm 目录，免手动配置
+	migrateDefaultLocalPaths()
 	slog.Info("database initialized", "path", dsn)
 	return nil
+}
+
+// migrateDefaultLocalPaths 仅为历史设置中空缺的本地下载目录与 strm 导出目录补默认值。
+// 已自定义的路径原样保留，不影响用户配置。
+func migrateDefaultLocalPaths() {
+	var raw string
+	if err := DB.QueryRow("SELECT value FROM settings WHERE key = 'app_settings'").Scan(&raw); err != nil {
+		return
+	}
+	var s Settings
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return
+	}
+	changed := false
+	if strings.TrimSpace(s.Paths.LocalMovieRoot) == "" {
+		s.Paths.LocalMovieRoot = DefaultLocalMovieRoot
+		changed = true
+	}
+	if strings.TrimSpace(s.Paths.LocalTVRoot) == "" {
+		s.Paths.LocalTVRoot = DefaultLocalTVRoot
+		changed = true
+	}
+	if strings.TrimSpace(s.Strm.LocalMovieRoot) == "" {
+		s.Strm.LocalMovieRoot = DefaultStrmMovieRoot
+		changed = true
+	}
+	if strings.TrimSpace(s.Strm.LocalTVRoot) == "" {
+		s.Strm.LocalTVRoot = DefaultStrmTVRoot
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	if err := SaveSettings(s); err != nil {
+		slog.Warn("迁移本地默认目录失败", "error", err)
+	}
 }
 
 // dedupeDriveAccounts 合并旧库中同一网盘类型的多个账号，避免建立 type 唯一索引时失败。

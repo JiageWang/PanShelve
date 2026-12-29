@@ -14,6 +14,13 @@ import (
 	"panshelve/internal/core"
 )
 
+var (
+	// 网盘 CDN 单连接普遍限速，大文件按 Range 并发拉取并顺序写盘。
+	parallelDownloadMinBytes = int64(64 << 20)
+	parallelDownloadChunk    = int64(16 << 20)
+	parallelDownloadWorkers  = 4
+)
+
 type DownloadOptions struct {
 	URL          string
 	Dest         string
@@ -46,6 +53,20 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
 	}
 	client := core.StreamClient()
+	if total, ok := probeDownloadRange(ctx, client, opts, existing); ok {
+		if existing >= total {
+			if opts.ExpectedSize > 0 && existing != opts.ExpectedSize {
+				return fmt.Errorf("本地残留文件大小不匹配：期望 %d 字节，实际 %d 字节，请删除残留文件后重试", opts.ExpectedSize, existing)
+			}
+			if opts.OnProgress != nil {
+				opts.OnProgress(existing, total)
+			}
+			return nil // 已完整下载
+		}
+		if total >= parallelDownloadMinBytes {
+			return downloadParallel(ctx, client, opts, opts.Dest, existing, total)
+		}
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
@@ -111,6 +132,74 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 		if readErr != nil {
 			return readErr
 		}
+	}
+	if opts.ExpectedSize > 0 && done != opts.ExpectedSize {
+		return fmt.Errorf("下载不完整：期望 %d 字节，实际 %d 字节", opts.ExpectedSize, done)
+	}
+	if opts.OnProgress != nil {
+		opts.OnProgress(done, total)
+	}
+	return nil
+}
+
+// probeDownloadRange 从断点位置探测总大小与 Range 支持情况，返回 (total, ok)。
+// 直接从 existing 开始探测，避免端点续传时总从 0 探测导致已完整文件误入并发下载分支。
+func probeDownloadRange(ctx context.Context, client *http.Client, opts DownloadOptions, existing int64) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.URL, nil)
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("User-Agent", core.BrowserUA)
+	for k, v := range opts.Headers {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer res.Body.Close()
+	start, _, total, ok := core.ParseContentRange(res.Header.Get("Content-Range"))
+	if res.StatusCode != http.StatusPartialContent || !ok || start != existing || total <= 0 {
+		return 0, false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1))
+	return total, true
+}
+
+// downloadParallel 并发拉取多个 Range 分片并按序落盘，保证中途取消时本地文件仍是连续前缀，可断点续传。
+func downloadParallel(ctx context.Context, client *http.Client, opts DownloadOptions, dest string, existing, total int64) error {
+	if free := freeDiskSpace(filepath.Dir(dest)); free > 0 && total > free {
+		return fmt.Errorf("磁盘空间不足：本文件需 %.2f GiB，下载目录仅剩 %.2f GiB；请清理下载缓存或在「系统设置」中改用空间充足的媒体库路径",
+			float64(total)/(1<<30), float64(free)/(1<<30))
+	}
+	flags := os.O_CREATE | os.O_WRONLY
+	if existing > 0 {
+		flags |= os.O_APPEND
+	} else {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(dest, flags, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	done := existing
+	lastReport := time.Time{}
+	err = core.StreamRangeParts(ctx, client, opts.URL, opts.Headers, existing, total-1,
+		parallelDownloadChunk, parallelDownloadWorkers, func(b []byte) error {
+			if _, err := f.Write(b); err != nil {
+				return err
+			}
+			done += int64(len(b))
+			if opts.OnProgress != nil && time.Since(lastReport) > 400*time.Millisecond {
+				opts.OnProgress(done, total)
+				lastReport = time.Now()
+			}
+			return nil
+		})
+	if err != nil {
+		return err
 	}
 	if opts.ExpectedSize > 0 && done != opts.ExpectedSize {
 		return fmt.Errorf("下载不完整：期望 %d 字节，实际 %d 字节", opts.ExpectedSize, done)

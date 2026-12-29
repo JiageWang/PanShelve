@@ -209,7 +209,7 @@ func handleProxyTest(w http.ResponseWriter, r *http.Request) {
 			"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 		}, nil, 8*time.Second)
 	} else {
-		res, err = core.DoRequestCtx(ctx, "GET", "https://t.me/s/telegram", map[string]string{
+		res, err = core.DoRequestCtxProxied(ctx, "GET", "https://t.me/s/telegram", map[string]string{
 			"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 		}, nil, 8*time.Second)
 	}

@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,6 +42,47 @@ func TestDeleteJobRemovesRecordAndCloudFolder(t *testing.T) {
 	}
 	if len(fake.files["d_movie_dir"]) != 0 {
 		t.Fatalf("作品目录内文件应已被删除: %+v", fake.files["d_movie_dir"])
+	}
+}
+
+func TestDeleteJobLocalDownloadRemovesFiles(t *testing.T) {
+	setupStageTest(t)
+	root := t.TempDir()
+	target := filepath.Join(root, "Movie (2024)", "Season 01", "ep01.mkv")
+	other := filepath.Join(root, "Other", "keep.mkv")
+	for _, p := range []string{target, other} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := map[string]any{
+		"localRoot": root,
+		"files": []LocalDownloadFile{
+			{FileID: "f1", Name: "ep01.mkv", RelPath: "Movie (2024)/Season 01/ep01.mkv", Size: 4},
+		},
+	}
+	res, err := db.DB.Exec(`INSERT INTO jobs (type, status, stage, payload_json) VALUES ('local_download', 'completed', 'completed', ?)`, db.ToJSON(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	if err := DeleteJob(id); err != nil {
+		t.Fatalf("删除本地下载任务失败: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("任务下载的文件应已删除: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Movie (2024)")); !os.IsNotExist(err) {
+		t.Fatalf("变空的作品目录应已清理: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("非本任务的文件不应被删除: %v", err)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("本地根目录本身不应被删除: %v", err)
 	}
 }
 

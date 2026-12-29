@@ -16,10 +16,10 @@ const NAMING_TYPES = [
   { key: 'movie', label: '电影文件名模板', rootKey: 'movieRoot', defaultRoot: '/PanShelve/movies' },
   { key: 'tv', label: '剧集文件名模板', rootKey: 'tvRoot', defaultRoot: '/PanShelve/tv' },
 ] as const;
-const DEFAULT_PATHS = { movieRoot: '/PanShelve/movies', tvRoot: '/PanShelve/tv', localMovieRoot: '', localTVRoot: '' };
+const DEFAULT_PATHS = { movieRoot: '/PanShelve/movies', tvRoot: '/PanShelve/tv', localMovieRoot: '/media/downloads/movies', localTVRoot: '/media/downloads/tv' };
 const LOCAL_MAPPINGS = [
-  { key: 'movie', label: '电影', cloudKey: 'movieRoot', localKey: 'localMovieRoot', defaultCloud: '/PanShelve/movies', placeholder: '/Volumes/Media/Movies 或 D:/Media/Movies' },
-  { key: 'tv', label: '剧集', cloudKey: 'tvRoot', localKey: 'localTVRoot', defaultCloud: '/PanShelve/tv', placeholder: '/Volumes/Media/TV 或 D:/Media/TV' },
+  { key: 'movie', label: '电影', cloudKey: 'movieRoot', localKey: 'localMovieRoot', defaultCloud: '/PanShelve/movies', defaultLocal: '/media/downloads/movies' },
+  { key: 'tv', label: '剧集', cloudKey: 'tvRoot', localKey: 'localTVRoot', defaultCloud: '/PanShelve/tv', defaultLocal: '/media/downloads/tv' },
 ] as const;
 
 type SaveState = 'saved' | 'saving' | 'error';
@@ -168,6 +168,8 @@ export default function SettingsPage({ onToast }: {
       let cur = next;
       for (let i = 0; i < keys.length - 1; i++) cur = cur[keys[i]];
       cur[keys[keys.length - 1]] = value;
+      // 代理地址不为空时默认开启代理；清空地址时自动关闭
+      if (path === 'proxy.url') next.proxy.enabled = String(value).trim() !== '';
       return next;
     });
   };
@@ -285,7 +287,7 @@ export default function SettingsPage({ onToast }: {
             <div className="grid min-w-0 gap-4 md:grid-cols-2">
               {LOCAL_MAPPINGS.map(m => {
                 const cloud = s.paths?.[m.cloudKey] ?? m.defaultCloud;
-                const local = s.paths?.[m.localKey] ?? '';
+                const local = s.paths?.[m.localKey] ?? m.defaultLocal;
                 return (
                   <div key={m.key} className="min-w-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
                     <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
@@ -299,8 +301,8 @@ export default function SettingsPage({ onToast }: {
                     <div className="my-2 flex items-center gap-2 text-[11px] text-[var(--brand)]">
                       <span className="h-px flex-1 bg-[var(--border)]" /> ↓ <span className="h-px flex-1 bg-[var(--border)]" />
                     </div>
-                    <Field label={`本地${m.label}根目录（可选）`}>
-                      <input className="input font-mono tabular-nums text-xs" placeholder={m.placeholder} value={local}
+                    <Field label={`本地${m.label}根目录`}>
+                      <input className="input font-mono tabular-nums text-xs" placeholder={m.defaultLocal} value={local}
                         onChange={e => up(m.localKey, e.target.value)} />
                     </Field>
                   </div>
@@ -353,22 +355,25 @@ export default function SettingsPage({ onToast }: {
           )}
         </Section>
 
-        <Section title="网络与自动化">
-          <div className="grid gap-4 md:grid-cols-3">
-            <Field label="代理地址（http / socks5）"><input className="input" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
+        <Section title="网络">
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="代理地址（http / socks5）"><input className="input w-80" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
+            <label className="flex cursor-pointer items-center gap-2 pb-2.5 text-xs text-[var(--text-secondary)]"><input type="checkbox" checked={s.proxy.enabled} onChange={e => upd('proxy.enabled', e.target.checked)} /> 启用代理（仅搜索与刮削）</label>
+            <button type="button" className="btn-ghost h-9 py-0 text-xs" onClick={testProxy} disabled={testing}>
+              <Globe className="h-3.5 w-3.5" /> {testing ? '测试中...' : '测试 Telegram 连接'}
+            </button>
+          </div>
+          {proxyMsg && <div role="status" className="notice notice-info mt-3">{proxyMsg}</div>}
+        </Section>
+
+        <Section title="自动化">
+          <div className="grid gap-4 md:grid-cols-2">
             <Field label="频道扫描 Cron"><input className="input" value={s.scheduler.scanCron} onChange={e => upd('scheduler.scanCron', e.target.value)} /></Field>
             <Field label="自愈检查 Cron"><input className="input" value={s.scheduler.selfHealCron} onChange={e => upd('scheduler.selfHealCron', e.target.value)} /></Field>
             <Field label="网盘转存并发"><input className="input" type="number" min={1} max={8} value={s.scheduler.maxConcurrentDownloads} onChange={e => upd('scheduler.maxConcurrentDownloads', Number(e.target.value))} /></Field>
             <Field label="自动重选次数上限"><input className="input" type="number" min={0} max={20} value={s.scheduler.autoRetryLimit} onChange={e => upd('scheduler.autoRetryLimit', Number(e.target.value))} /></Field>
           </div>
-          <div className="mt-3 flex flex-wrap gap-6 text-xs text-[var(--text-secondary)]">
-            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.proxy.enabled} onChange={e => upd('proxy.enabled', e.target.checked)} /> 启用全局代理</label>
-            <button type="button" className="btn-ghost h-8 py-0 text-xs" onClick={testProxy} disabled={testing}>
-              <Globe className="h-3.5 w-3.5" /> {testing ? '测试中...' : '测试 Telegram 连接'}
-            </button>
-            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.scheduler.enabled} onChange={e => upd('scheduler.enabled', e.target.checked)} /> 启用定时任务</label>
-          </div>
-          {proxyMsg && <div role="status" className="notice notice-info mt-3">{proxyMsg}</div>}
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]"><input type="checkbox" checked={s.scheduler.enabled} onChange={e => upd('scheduler.enabled', e.target.checked)} /> 启用定时任务</label>
         </Section>
       </div>
     </div>

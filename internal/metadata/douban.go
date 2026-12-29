@@ -28,7 +28,7 @@ func SearchDouban(title string, year int) *DoubanMedia {
 		return nil
 	}
 	target := "https://movie.douban.com/j/subject_suggest?q=" + url.QueryEscape(q)
-	res, err := core.DoRequest("GET", target, map[string]string{
+	res, err := core.DoRequestProxied("GET", target, map[string]string{
 		"Referer": "https://movie.douban.com/",
 		"Accept":  "application/json, text/plain, */*",
 	}, nil, 12*time.Second)

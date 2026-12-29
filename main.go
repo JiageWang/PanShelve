@@ -21,6 +21,7 @@ import (
 	"panshelve/internal/core"
 	"panshelve/internal/db"
 	"panshelve/internal/drives"
+	"panshelve/internal/medialib"
 	"panshelve/internal/pipeline"
 	"panshelve/internal/sources"
 	"panshelve/internal/strm"
@@ -175,9 +176,59 @@ func startScheduler() {
 		scheduleStrmSync()
 	})
 	core.Bus.Subscribe("medialib", func(e any) {
-		if m, ok := e.(map[string]any); ok && m["action"] == "scan_complete" {
-			scheduleStrmSync()
+		if m, ok := e.(map[string]any); ok {
+			switch m["action"] {
+			case "scan_complete", "deleted", "season_deleted":
+				scheduleStrmSync()
+			}
 		}
+	})
+	// 转存任务完成后自动扫描网盘并刮削，串行执行避免并发重入
+	var scanTimerMu sync.Mutex
+	var scanTimer *time.Timer
+	autoScanCh := make(chan struct{}, 1)
+	go func() {
+		for range autoScanCh {
+			for len(autoScanCh) > 0 {
+				<-autoScanCh
+			}
+			// 网盘目录存在最终一致性延迟：首次未发现新资源或扫描出错时，延迟补扫一次
+			for attempt := 0; attempt < 2; attempt++ {
+				if attempt > 0 {
+					time.Sleep(6 * time.Second)
+				}
+				core.LogInfo("Scheduler", "转存完成后自动扫描网盘并刮削", map[string]any{"attempt": attempt + 1})
+				res, err := medialib.ScanContext(context.Background(), false)
+				if err != nil {
+					core.LogWarn("Scheduler", "转存后自动扫描失败", map[string]any{"error": err.Error()})
+					continue
+				}
+				if res.Found > 0 && len(res.Errors) == 0 {
+					break
+				}
+			}
+		}
+	}()
+	core.Bus.Subscribe("job", func(e any) {
+		m, ok := e.(map[string]any)
+		if !ok || m["action"] != "updated" {
+			return
+		}
+		j, ok := m["job"].(pipeline.Job)
+		if !ok || j.Type != "download" || j.Status != "completed" {
+			return
+		}
+		scanTimerMu.Lock()
+		if scanTimer != nil {
+			scanTimer.Stop()
+		}
+		scanTimer = time.AfterFunc(3*time.Second, func() {
+			select {
+			case autoScanCh <- struct{}{}:
+			default:
+			}
+		})
+		scanTimerMu.Unlock()
 	})
 	// 启动即续签阿里云盘；随后 shortly 再对全部网盘保活一次，避免等满周期才发现 token 过期
 	go func() {

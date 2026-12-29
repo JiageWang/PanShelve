@@ -107,7 +107,7 @@ func ScrapeTelegramCtx(ctx context.Context, rawURL, keyword, before string, time
 	u.RawQuery = q.Encode()
 
 	headers := map[string]string{"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"}
-	res, err := core.DoRequestCtx(ctx, "GET", u.String(), headers, nil, timeout)
+	res, err := core.DoRequestCtxProxied(ctx, "GET", u.String(), headers, nil, timeout)
 	// Telegram 对突发请求会返回 429/503，退避重试一次（可被整体超时打断）
 	if err == nil && (res.Status == 429 || res.Status == 503) {
 		timer := time.NewTimer(900 * time.Millisecond)
@@ -117,7 +117,7 @@ func ScrapeTelegramCtx(ctx context.Context, rawURL, keyword, before string, time
 			return nil, "", ctx.Err()
 		case <-timer.C:
 		}
-		res, err = core.DoRequestCtx(ctx, "GET", u.String(), headers, nil, timeout)
+		res, err = core.DoRequestCtxProxied(ctx, "GET", u.String(), headers, nil, timeout)
 	}
 	if err != nil {
 		return nil, "", err

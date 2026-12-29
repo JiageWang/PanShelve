@@ -48,11 +48,11 @@ export default function JobsPage({ tick }: { tick: number }) {
   const removeJob = async (j: any) => {
     const download = isDownload(j);
     await del(`/api/jobs/${j.id}`);
-    notice(download ? '已删除任务记录' : '已删除任务并清理网盘文件');
+    notice(download ? '已删除任务并清理本地下载文件' : '已删除任务并清理网盘文件');
     load();
   };
   const confirmMessage = (j: any) => isDownload(j)
-    ? `仅移除任务记录，已下载到本地的文件与网盘资源不会被删除。`
+    ? `将同步删除该任务已下载到本地的文件与空目录，并移除任务记录，此操作不可恢复。`
     : `将同步删除网盘目录 ${j.targetPath || '（该任务对应目录）'}，并移除本地记录，此操作不可恢复。`;
 
   const activeCount = jobs.filter(isActive).length;
@@ -122,7 +122,7 @@ export default function JobsPage({ tick }: { tick: number }) {
                           <Play className="h-3.5 w-3.5" /> {download ? '继续下载' : '恢复'}
                         </button>
                       )}
-                      <button className="btn-danger h-8 w-8 p-0" title={download ? '删除任务记录（保留本地文件）' : '删除任务并清理网盘文件与文件夹'}
+                      <button className="btn-danger h-8 w-8 p-0" title={download ? '删除任务并同步删除本地下载文件' : '删除任务并清理网盘文件与文件夹'}
                         onClick={() => setConfirmJob(j)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

@@ -30,7 +30,14 @@ import (
 // 签名域分隔符保持历史值不变，避免品牌改名导致已生成的 .strm 播放地址失效。
 const (
 	signPrefix = "cmh-strm-v1:"
-	linkTTL    = 3 * time.Minute
+	linkTTL    = 10 * time.Minute
+)
+
+var (
+	// 网盘 CDN 对单连接普遍限速；大区间播放按 Range 并发拉取并顺序写回播放器。
+	parallelPlayMinBytes = int64(32 << 20)
+	parallelPlayChunk    = int64(8 << 20)
+	parallelPlayWorkers  = 3
 )
 
 var validHostRe = regexp.MustCompile(`^[A-Za-z0-9.\-\[\]:]+$`)
@@ -243,18 +250,25 @@ func fetchDownloadLink(accountID int64, fileID string) (*drives.DownloadLink, er
 	return link, nil
 }
 
+func upstreamHeaderMap(r *http.Request, link *drives.DownloadLink) map[string]string {
+	h := map[string]string{"User-Agent": core.BrowserUA}
+	for k, v := range link.Headers {
+		h[k] = v
+	}
+	// 透传 Range，Emby/Jellyfin 拖动进度条时才能只请求片段
+	if rng := r.Header.Get("Range"); rng != "" {
+		h["Range"] = rng
+	}
+	return h
+}
+
 func fetchUpstream(r *http.Request, link *drives.DownloadLink) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, link.URL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", core.BrowserUA)
-	for k, v := range link.Headers {
+	for k, v := range upstreamHeaderMap(r, link) {
 		req.Header.Set(k, v)
-	}
-	// 透传 Range，Emby/Jellyfin 拖动进度条时才能只请求片段
-	if rng := r.Header.Get("Range"); rng != "" {
-		req.Header.Set("Range", rng)
 	}
 	return core.StreamClient().Do(req)
 }
@@ -319,9 +333,25 @@ func Stream(w http.ResponseWriter, r *http.Request, accountID int64, fileID, fil
 			http.Error(w, "播放直链仍不可用，请检查网盘授权状态", http.StatusBadGateway)
 			return
 		}
+		// 并发播放会按 link.URL 重新发起分片请求，必须同步换成刷新后的直链
+		link = fresh
 		res = res2
 	}
-	defer res.Body.Close()
+	// 大区间连续播放启用多 Range 并发拉取，按序写回客户端，响应头与单流完全一致。
+	parallel := false
+	var crStart, crEnd int64
+	rng := strings.TrimSpace(r.Header.Get("Range"))
+	if r.Method == http.MethodGet && res.StatusCode == http.StatusPartialContent &&
+		!strings.Contains(rng, ",") && !strings.HasPrefix(rng, "bytes=-") {
+		if s, e, _, ok := core.ParseContentRange(res.Header.Get("Content-Range")); ok && e-s+1 >= parallelPlayMinBytes {
+			parallel, crStart, crEnd = true, s, e
+		}
+	}
+	if parallel {
+		_ = res.Body.Close()
+	} else {
+		defer res.Body.Close()
+	}
 	for _, h := range passHeaders {
 		if v := res.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
@@ -333,9 +363,21 @@ func Stream(w http.ResponseWriter, r *http.Request, accountID int64, fileID, fil
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(res.StatusCode)
-	if r.Method == http.MethodHead {
+	if r.Method == http.MethodHead || parallel {
+		if parallel {
+			h := upstreamHeaderMap(r, link)
+			delete(h, "Range")
+			if err := core.StreamRangeParts(r.Context(), core.StreamClient(), link.URL, h,
+				crStart, crEnd, parallelPlayChunk, parallelPlayWorkers, func(b []byte) error {
+					_, err := w.Write(b)
+					return err
+				}); err != nil {
+				core.LogWarn("Strm", fmt.Sprintf("并发播放分片失败 file=%s range=%d-%d err=%v", fileName, crStart, crEnd, err))
+			}
+		}
 		return
 	}
-	_, _ = io.CopyBuffer(w, res.Body, make([]byte, 64*1024))
+	_, _ = io.CopyBuffer(w, res.Body, make([]byte, 512*1024))
 }
