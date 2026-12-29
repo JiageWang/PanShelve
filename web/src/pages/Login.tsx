@@ -50,7 +50,7 @@ export default function Login({ onSuccess }: { onSuccess: (mustChange?: boolean)
           </button>
           <div className="flex items-start gap-2 border-t border-[var(--border)] pt-4 text-[11px] leading-relaxed text-[var(--text-muted)]">
             <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>登录令牌仅保存在 HttpOnly Cookie；首次部署请在 data/.init_admin_password 查看随机初始密码，或配置 INIT_ADMIN_PASSWORD 环境变量，登录后请及时修改。</span>
+            <span>首次部署初始密码见 data/.init_admin_password（或 INIT_ADMIN_PASSWORD 环境变量）</span>
           </div>
         </form>
       </div>
@@ -84,9 +84,7 @@ export function ForceChangePassword({ onDone }: { onDone: () => void }) {
       <form onSubmit={submit} className="panel enter-1 w-full max-w-[380px] space-y-4 p-6">
         <div>
           <h1 className="text-[20px] font-semibold text-[var(--ink)]">首次登录 · 请修改管理员密码</h1>
-          <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-muted)]">
-            当前使用系统随机生成的初始密码。为保护网盘授权凭据与媒体库，修改密码前暂不能访问其他功能。
-          </p>
+          <p className="mt-1 text-[12px] text-[var(--text-muted)]">修改密码前暂不能访问其他功能</p>
         </div>
         <div>
           <label className="label" htmlFor="fc-old">当前密码</label>

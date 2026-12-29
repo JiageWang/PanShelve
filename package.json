@@ -5,7 +5,7 @@
   "description": "NAS 网盘资源自动搜索、转存、下载与媒体库整理系统",
   "workspaces": ["web"],
   "scripts": {
-    "dev": "npm run dev --workspace=web",
+    "dev": "node scripts/dev.mjs",
     "dev:web": "npm run dev --workspace=web",
     "build": "npm run build --workspace=web",
     "start": "go run .",

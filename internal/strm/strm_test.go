@@ -1,9 +1,6 @@
 package strm
 
 import (
-	"archive/zip"
-	"bytes"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -117,11 +114,26 @@ func TestSignVerifyAndPlayURL(t *testing.T) {
 }
 
 func TestBaseURL(t *testing.T) {
-	oldPublic, oldTrust := config.C.PublicBaseURL, config.C.TrustProxyHeaders
-	t.Cleanup(func() { config.C.PublicBaseURL, config.C.TrustProxyHeaders = oldPublic, oldTrust })
-	config.C.PublicBaseURL = ""
+	oldTrust, oldPort := config.C.TrustProxyHeaders, config.C.Port
+	baseMu.Lock()
+	oldHost, oldScheme := observedHost, observedScheme
+	observedHost, observedScheme = "", ""
+	baseMu.Unlock()
+	t.Cleanup(func() {
+		config.C.TrustProxyHeaders, config.C.Port = oldTrust, oldPort
+		baseMu.Lock()
+		observedHost, observedScheme = oldHost, oldScheme
+		baseMu.Unlock()
+	})
 	config.C.TrustProxyHeaders = false
-	r := httptest.NewRequest("GET", "/api/strm/plan", nil)
+	config.C.Port = 8099
+
+	// 无请求且尚未观测过地址时，自动取本机地址与运行端口
+	if got := BaseURL(nil); !strings.HasPrefix(got, "http://") || !strings.HasSuffix(got, ":8099") {
+		t.Fatalf("无请求回退地址异常: %s", got)
+	}
+
+	r := httptest.NewRequest("GET", "/api/strm/play", nil)
 	r.Host = "192.168.1.10:8099"
 	r.Header.Set("X-Forwarded-Proto", "https")
 	r.Header.Set("X-Forwarded-Host", "nas.example.com")
@@ -129,18 +141,21 @@ func TestBaseURL(t *testing.T) {
 	if got := BaseURL(r); got != "http://192.168.1.10:8099" {
 		t.Fatalf("不应信任 X-Forwarded-Host: %s", got)
 	}
+	// 定时同步复用最近一次访问地址，避免 .strm 地址在手动/定时之间漂移
+	if got := BaseURL(nil); got != "http://192.168.1.10:8099" {
+		t.Fatalf("定时同步应复用运行地址: %s", got)
+	}
 	config.C.TrustProxyHeaders = true
 	if got := BaseURL(r); got != "https://nas.example.com" {
 		t.Fatalf("反代地址推导错误: %s", got)
 	}
+	if got := BaseURL(nil); got != "https://nas.example.com" {
+		t.Fatalf("定时同步应复用反代地址: %s", got)
+	}
 	config.C.TrustProxyHeaders = false
 	r.Host = "evil.example/@redirect"
-	if got := BaseURL(r); !strings.HasPrefix(got, "http://127.0.0.1:") {
-		t.Fatalf("非法 Host 应回退本机地址: %s", got)
-	}
-	config.C.PublicBaseURL = "http://10.0.0.5:9090/"
-	if got := BaseURL(r); got != "http://10.0.0.5:9090" {
-		t.Fatalf("PUBLIC_BASE_URL 覆盖失败: %s", got)
+	if got := BaseURL(r); got != "https://nas.example.com" {
+		t.Fatalf("非法 Host 不应覆盖已观测地址: %s", got)
 	}
 }
 
@@ -174,70 +189,5 @@ func TestStreamForwardsRangeAndHeaders(t *testing.T) {
 	Stream(rec, req, 1, "f1", "dune.mp4")
 	if rec.Code != http.StatusPartialContent || rec.Body.String() != "world" || rec.Header().Get("Content-Range") != "bytes 6-10/100" {
 		t.Fatalf("Range 代理结果不符: code=%d body=%q range=%q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Range"))
-	}
-}
-
-func TestBuildPlanExportAndPublish(t *testing.T) {
-	setupDB(t)
-	adapter := &fakeAdapter{
-		files: []drives.DriveFile{
-			{ID: "f1", Name: "沙丘.2021.2160p.mkv", Size: 1024},
-			{ID: "fs", Name: ".panshelve-metadata.json", Size: 100},
-			{ID: "fstrm", Name: "沙丘.2021.2160p.strm", Size: 60},
-		},
-	}
-	key := insertAccountAndItem(t, adapter, "movie", "CloudMediaHub/movies/沙丘 (2021)", "d1", "[]")
-
-	entries, err := BuildPlan(key, 0, "http://127.0.0.1:8099")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].StrmName != "沙丘.2021.2160p.strm" ||
-		entries[0].StrmPath != "沙丘 (2021)/沙丘.2021.2160p.strm" {
-		t.Fatalf("strm 清单不符: %+v", entries)
-	}
-	if !strings.Contains(entries[0].URL, "s="+Sign(1, "f1")) {
-		t.Fatalf("播放地址缺少有效签名: %s", entries[0].URL)
-	}
-
-	data, err := ExportZip("movie", true, "http://127.0.0.1:8099")
-	if err != nil {
-		t.Fatal(err)
-	}
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(zr.File) != 1 {
-		t.Fatalf("zip 导出异常: %v", err)
-	}
-	rc, _ := zr.File[0].Open()
-	body, _ := io.ReadAll(rc)
-	_ = rc.Close()
-	if string(body) != entries[0].URL+"\n" {
-		t.Fatalf("zip 内 strm 内容不符: %q", string(body))
-	}
-
-	written, errs, err := Publish(key, 0, "http://127.0.0.1:8099")
-	if err != nil || written != 1 || len(errs) != 0 {
-		t.Fatalf("写入网盘失败: written=%d errs=%v err=%v", written, errs, err)
-	}
-	if adapter.written["沙丘.2021.2160p.strm"] != entries[0].URL+"\n" {
-		t.Fatalf("写入网盘内容不符: %+v", adapter.written)
-	}
-}
-
-func TestBuildPlanTVSeason(t *testing.T) {
-	setupDB(t)
-	adapter := &fakeAdapter{
-		files: []drives.DriveFile{{ID: "ep1", Name: "漫长的季节.2023.S01E01.2160p.mkv", Size: 2048}},
-	}
-	seasons := `[{"season":1,"folderName":"Season 01","folderPath":"CloudMediaHub/tv/漫长的季节 (2023)/Season 01","folderId":"d-s1","fileCount":1}]`
-	key := insertAccountAndItem(t, adapter, "tv", "CloudMediaHub/tv/漫长的季节 (2023)", "d-root", seasons)
-
-	entries, err := BuildPlan(key, 1, "http://127.0.0.1:8099")
-	if err != nil || len(entries) != 1 ||
-		entries[0].StrmPath != "漫长的季节 (2023)/Season 01/漫长的季节.2160p.S01E01.strm" {
-		t.Fatalf("按季生成 strm 路径不符: err=%v entries=%+v", err, entries)
-	}
-	if _, err := BuildPlan(key, 2, "http://127.0.0.1:8099"); err == nil {
-		t.Fatal("不存在的季应返回错误")
 	}
 }

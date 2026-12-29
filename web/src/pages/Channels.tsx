@@ -91,7 +91,6 @@ export default function ChannelsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[14px] font-semibold">Telegram 订阅频道</h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">通过粘贴 JSON 或上传 .json 文件批量导入，重复频道自动跳过</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="btn-primary" onClick={openImport}>
@@ -106,7 +105,7 @@ export default function ChannelsPage() {
       </div>
 
       <div className="space-y-2.5">
-        {channels.length === 0 ? <Empty text="尚未添加订阅频道，支持 Telegram 公开频道，也可批量导入 JSON" /> : channels.map(c => (
+        {channels.length === 0 ? <Empty text="尚未添加订阅频道" /> : channels.map(c => (
           <div key={c.id} className="panel flex flex-wrap items-center gap-4 p-4 transition hover:border-[var(--border-strong)]">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-[var(--surface-hover)] text-[var(--ink)]">
               <Radio className="h-4.5 w-4.5" />
@@ -139,7 +138,6 @@ export default function ChannelsPage() {
             <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
               <div>
                 <h3 className="text-[14px] font-semibold">批量导入 JSON 频道</h3>
-                <p className="text-xs text-[var(--text-muted)]">粘贴 JSON 或上传 .json 文件，重复频道自动跳过</p>
               </div>
               <button className="grid h-8 w-8 place-items-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]" aria-label="关闭" onClick={() => setImportOpen(false)}><X className="h-4 w-4" /></button>
             </div>
@@ -167,7 +165,7 @@ export default function ChannelsPage() {
                   spellCheck={false}
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                  <span>字段：<code className="text-[var(--brand)]">name</code> 频道名称，<code className="text-[var(--brand)]">id</code> 频道标识（自动转为 t.me/s/id）；也兼容 url 字段</span>
+                  <span>字段：<code className="text-[var(--brand)]">name</code>、<code className="text-[var(--brand)]">id</code>（或 url）</span>
                   {fileName && <span className="chip border border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-secondary)]">已载入：{fileName}</span>}
                 </div>
               </div>

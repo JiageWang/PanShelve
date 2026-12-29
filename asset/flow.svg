@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="flow-title flow-desc">
+  <title id="flow-title">PanShelve 工作流程</title>
+  <desc id="flow-desc">发现资源、转存网盘、TMDB 刮削归位、定时同步本地 strm 文件、Jellyfin 或 Emby 通过签名播放网关换取网盘直链播放；视频始终留在网盘。</desc>
+
+  <rect width="1200" height="320" rx="24" fill="#1C1249"/>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#9F9CEE"/>
+    </marker>
+  </defs>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">
+    <!-- Step 1 -->
+    <g transform="translate(56 48)">
+      <rect width="180" height="152" rx="16" fill="#282059" stroke="#47407A" stroke-width="1.5"/>
+      <rect x="18" y="16" width="30" height="30" rx="8" fill="#3D3478"/>
+      <text x="33" y="37" text-anchor="middle" fill="#D5D0F5" font-size="19" font-weight="700">1</text>
+      <text x="18" y="82" fill="#F3F1FF" font-size="24" font-weight="700">发现资源</text>
+      <text x="18" y="112" fill="#C0B9DF" font-size="18">Telegram 订阅</text>
+      <text x="18" y="136" fill="#C0B9DF" font-size="18">搜索 / 分享链接</text>
+    </g>
+
+    <line x1="240" y1="124" x2="274" y2="124" stroke="#9F9CEE" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+    <!-- Step 2 -->
+    <g transform="translate(280 48)">
+      <rect width="180" height="152" rx="16" fill="#282059" stroke="#47407A" stroke-width="1.5"/>
+      <rect x="18" y="16" width="30" height="30" rx="8" fill="#3D3478"/>
+      <text x="33" y="37" text-anchor="middle" fill="#D5D0F5" font-size="19" font-weight="700">2</text>
+      <text x="18" y="82" fill="#F3F1FF" font-size="24" font-weight="700">转存网盘</text>
+      <text x="18" y="112" fill="#C0B9DF" font-size="18">夸克 · 百度</text>
+      <text x="18" y="136" fill="#C0B9DF" font-size="18">115 · 阿里云盘</text>
+    </g>
+
+    <line x1="464" y1="124" x2="498" y2="124" stroke="#9F9CEE" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+    <!-- Step 3 -->
+    <g transform="translate(504 48)">
+      <rect width="180" height="152" rx="16" fill="#282059" stroke="#47407A" stroke-width="1.5"/>
+      <rect x="18" y="16" width="30" height="30" rx="8" fill="#3D3478"/>
+      <text x="33" y="37" text-anchor="middle" fill="#D5D0F5" font-size="19" font-weight="700">3</text>
+      <text x="18" y="82" fill="#F3F1FF" font-size="24" font-weight="700">刮削归位</text>
+      <text x="18" y="112" fill="#C0B9DF" font-size="18">TMDB 元数据</text>
+      <text x="18" y="136" fill="#C0B9DF" font-size="18">规范目录与命名</text>
+    </g>
+
+    <line x1="688" y1="124" x2="722" y2="124" stroke="#9F9CEE" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+    <!-- Step 4 -->
+    <g transform="translate(728 48)">
+      <rect width="180" height="152" rx="16" fill="#2F276B" stroke="#A09DEF" stroke-width="2"/>
+      <rect x="18" y="16" width="30" height="30" rx="8" fill="#A09DEF"/>
+      <text x="33" y="37" text-anchor="middle" fill="#1C1249" font-size="19" font-weight="700">4</text>
+      <text x="18" y="82" fill="#F3F1FF" font-size="24" font-weight="700">同步 .strm</text>
+      <text x="18" y="112" fill="#C0B9DF" font-size="18">按有效资源</text>
+      <text x="18" y="136" fill="#C0B9DF" font-size="18">定时导出本地</text>
+    </g>
+
+    <line x1="912" y1="124" x2="946" y2="124" stroke="#9F9CEE" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+    <!-- Step 5 -->
+    <g transform="translate(952 48)">
+      <rect width="180" height="152" rx="16" fill="#2B2B68" stroke="#42BDDC" stroke-width="2"/>
+      <rect x="18" y="16" width="30" height="30" rx="8" fill="#42BDDC"/>
+      <text x="33" y="37" text-anchor="middle" fill="#1C1249" font-size="19" font-weight="700">5</text>
+      <text x="18" y="82" fill="#F3F1FF" font-size="24" font-weight="700">直接播放</text>
+      <text x="18" y="112" fill="#C0B9DF" font-size="18">Jellyfin 读取</text>
+      <text x="18" y="136" fill="#C0B9DF" font-size="18">网关换取直链</text>
+    </g>
+
+    <line x1="56" y1="236" x2="1132" y2="236" stroke="#46407B" stroke-width="1.5"/>
+    <text x="56" y="278" fill="#C9C3E8" font-size="20">视频始终留在网盘，本地只存数据库与 .strm 文本；播放时实时换直链并透传 Range，支持拖动进度。</text>
+  </g>
+</svg>

@@ -82,16 +82,9 @@ func NewHandler(staticFS fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/medialib/local-preview", guard(handleLocalPathPreview))
 	mux.HandleFunc("POST /api/medialib/save-local", guard(handleSaveLocal))
 
-	// strm 常驻服务：提供长期可访问的服务地址与播放列表，由设置页开关统一控制；
-	// 播放地址免登录（带 HMAC 签名），清单/服务信息需登录或播放列表访问令牌，导出/写入需登录。
-	mux.HandleFunc("GET /api/strm/service", strmAccess(handleStrmService))
-	mux.HandleFunc("GET /api/strm/playlist.m3u", strmEnabled(strmAccess(handleStrmPlaylist)))
-	mux.HandleFunc("GET /api/strm/tree", strmEnabled(strmAccess(handleStrmTree)))
+	// strm 播放网关与本地目录同步：
+	// 播放地址免登录（带 HMAC 签名），同步接口需登录。
 	mux.HandleFunc("GET /api/strm/play", strmEnabled(handleStrmPlay))
-	mux.HandleFunc("GET /api/strm/plan", guard(strmEnabled(handleStrmPlan)))
-	mux.HandleFunc("GET /api/strm/file", guard(strmEnabled(handleStrmFile)))
-	mux.HandleFunc("GET /api/strm/export", guard(strmEnabled(handleStrmExport)))
-	mux.HandleFunc("POST /api/strm/publish", guard(strmEnabled(handleStrmPublish)))
 	mux.HandleFunc("POST /api/strm/sync", guard(handleStrmSync))
 	mux.HandleFunc("GET /api/strm/sync/status", guard(handleStrmSyncStatus))
 

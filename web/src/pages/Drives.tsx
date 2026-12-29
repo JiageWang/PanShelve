@@ -173,7 +173,7 @@ export default function DrivesPage() {
           </div>
           {!existing && (
             <div className="w-full max-w-[220px]">
-              <input className="input py-2 text-xs" placeholder={`账号名称（默认 ${selected.name}）`} aria-label="账号名称（可选）" value={name} onChange={e => setName(e.target.value)} />
+              <input className="input py-2 text-xs" placeholder="账号名称（可选）" aria-label="账号名称（可选）" value={name} onChange={e => setName(e.target.value)} />
             </div>
           )}
         </div>
@@ -181,7 +181,7 @@ export default function DrivesPage() {
         {existing && (
           <div className="notice notice-info mb-4">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>每种网盘仅允许登录一个账号。{selected.name} 当前已授权「{existing.name}」，重新扫码或提交新凭据将直接覆盖该账号的登录态，不会新增账号；如需更换账号请先删除下方已有账号。</span>
+            <span>{selected.name} 已授权「{existing.name}」，重新授权将覆盖原凭据</span>
           </div>
         )}
 
@@ -274,7 +274,7 @@ export default function DrivesPage() {
       </div>
       {confirmAccount && (
         <ConfirmDialog label="删除网盘账号" title={`删除「${confirmAccount.name}」？`}
-          message="将移除该账号在媒体库中的所有记录，并清理对应的 strm 直链缓存，此操作不可恢复。"
+          message="将移除该账号在媒体库中的所有记录，此操作不可恢复。"
           onClose={() => setConfirmAccount(null)} onConfirm={() => removeAccount(confirmAccount)}
           onError={(e: any) => notice(e.message || '删除失败', true)} />
       )}

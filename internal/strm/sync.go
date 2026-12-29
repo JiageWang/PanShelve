@@ -54,13 +54,13 @@ func SyncNeeded(s db.Settings) bool {
 }
 
 // SyncLocal 将有效媒体库资源按当前目录与命名规范导出到电影/剧集两个本地目录，
-// 并清理由 PanShelve 生成但网盘中已失效的 .strm 文件。
+// .strm 文件内容为签名播放地址，并清理由 PanShelve 生成但网盘中已失效的 .strm 文件。
 // 若任一作品列举失败，本轮只写入成功枚举的条目，跳过清理以避免误删。
 func SyncLocal(baseURL string) (SyncResult, error) {
-	if !Enabled() {
-		return SyncResult{}, errors.New("strm 服务已关闭，无法同步本地目录")
-	}
 	s := db.GetSettings().Strm
+	if !s.Enabled {
+		return SyncResult{}, errors.New("本地 strm 目录导出已关闭")
+	}
 	roots := map[string]string{}
 	if s.LocalMovieRoot != "" {
 		roots["movie"] = s.LocalMovieRoot
@@ -140,6 +140,11 @@ func SyncLocal(baseURL string) (SyncResult, error) {
 	return res, nil
 }
 
+// isGeneratedStrm 判断 .strm 是否为 PanShelve 写入（内容含签名播放地址）。
+func isGeneratedStrm(data []byte) bool {
+	return strings.Contains(string(data), "/api/strm/play?")
+}
+
 // cleanLocalStrmTree 删除 PanShelve 生成且已不在目标集合中的 .strm，并清理变空的目录。
 func cleanLocalStrmTree(root string, keep map[string]bool) (int, []string) {
 	var dirs []string
@@ -160,7 +165,7 @@ func cleanLocalStrmTree(root string, keep map[string]bool) (int, []string) {
 			return nil
 		}
 		data, err := os.ReadFile(p)
-		if err != nil || !strings.Contains(string(data), "/api/strm/play?") {
+		if err != nil || !isGeneratedStrm(data) {
 			return nil // 仅删除 PanShelve 生成的 strm，不触碰用户自有文件
 		}
 		if err := os.Remove(p); err == nil {

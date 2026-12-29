@@ -1,8 +1,6 @@
 package strm
 
 import (
-	"archive/zip"
-	"bytes"
 	"fmt"
 	"path"
 	"sort"
@@ -25,8 +23,8 @@ type Entry struct {
 	FileID    string `json:"fileId"`
 	FileName  string `json:"fileName"`
 	StrmName  string `json:"strmName"`
-	StrmPath  string `json:"strmPath"` // 遵循 Jellyfin 目录规范的相对路径
-	FolderID  string `json:"folderId"` // 网盘中目标目录 ID
+	StrmPath  string `json:"strmPath"`  // 遵循 Jellyfin 目录规范的相对路径
+	FolderID  string `json:"folderId"`  // 网盘中目标目录 ID
 	URL       string `json:"url"`      // 写入 .strm 文件的稳定播放地址
 	Size      int64  `json:"size"`
 }
@@ -275,69 +273,4 @@ func buildItemEntries(it medialib.MediaItem, season int, baseURL string) ([]Entr
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StrmPath < out[j].StrmPath })
 	return out, errs
-}
-
-// ExportZip 将媒体库全部（或指定分类）有效作品的 .strm 文件按 Jellyfin 目录结构打包。
-func ExportZip(category string, scrapedOnly bool, baseURL string) ([]byte, error) {
-	items, err := medialib.ListWith(category, "", scrapedOnly)
-	if err != nil {
-		return nil, err
-	}
-	entries, _ := CollectEntries(items, baseURL)
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	count := 0
-	for _, e := range entries {
-		prefix := "movies"
-		if e.Category == "tv" {
-			prefix = "tv"
-		}
-		fh := &zip.FileHeader{Name: prefix + "/" + e.StrmPath, Method: zip.Deflate}
-		fh.Flags |= 0x800 // UTF-8 文件名，避免中文目录在 Emby/Jellyfin 解压后乱码
-		f, err := zw.CreateHeader(fh)
-		if err != nil {
-			continue
-		}
-		_, _ = f.Write([]byte(e.URL + "\n"))
-		count++
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	if count == 0 {
-		return nil, fmt.Errorf("没有可导出的已刮削媒体，请先扫描网盘媒体库")
-	}
-	return buf.Bytes(), nil
-}
-
-// Publish 将 .strm 文件写入网盘对应作品目录，供挂载该网盘的 Emby / Jellyfin 直接读取。
-func Publish(cacheKey string, season int, baseURL string) (int, []string, error) {
-	it, err := medialib.Get(strings.TrimSpace(cacheKey))
-	if err != nil {
-		return 0, nil, err
-	}
-	if it == nil {
-		return 0, nil, fmt.Errorf("媒体库资源不存在")
-	}
-	if !drives.SupportsTextUpload(drives.DriveType(it.DriveType)) {
-		return 0, nil, fmt.Errorf("当前网盘不支持写入 .strm 文件，请使用「导出 strm」下载后自行放置")
-	}
-	entries, err := BuildPlan(cacheKey, season, baseURL)
-	if err != nil {
-		return 0, nil, err
-	}
-	acc, err := drives.GetAccount(it.AccountID, true)
-	if err != nil {
-		return 0, nil, err
-	}
-	written, errs := 0, []string{}
-	for _, e := range entries {
-		if err := drives.WriteTextFileOverwrite(acc.Type, e.FolderID, e.StrmName, e.URL+"\n", acc.Credentials); err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", e.StrmName, err))
-			continue
-		}
-		written++
-	}
-	ClearServiceCache()
-	return written, errs, nil
 }

@@ -178,8 +178,7 @@ export default function MediaLibraryPage() {
                   <Square className="h-3.5 w-3.5" /> 停止扫描
                 </button>
               ) : (
-                <button className="btn-primary h-9 py-0 text-xs" onClick={scan}
-                  title="扫描网盘目录并重新拉取 TMDB 元数据；未拉到新数据时保留原版本">
+                <button className="btn-primary h-9 py-0 text-xs" onClick={scan}>
                   <RefreshCw className="h-3.5 w-3.5" /> 扫描并重新刮削
                 </button>
               )}
@@ -188,7 +187,7 @@ export default function MediaLibraryPage() {
 
           {scanning && (
             <div className="notice notice-info">
-              {scanProgress} 已用时 {scanElapsed} 秒；全量重新刮削受 TMDB 速率限制可能需要数分钟，可随时点击「停止扫描」取消（已完成部分会保留）。
+              {scanProgress} 已用时 {scanElapsed} 秒
             </div>
           )}
         </>
@@ -209,7 +208,6 @@ export default function MediaLibraryPage() {
             <div className="panel flex flex-col items-center gap-3 p-10 text-center">
               <Layers className="h-8 w-8 text-[var(--text-muted)]" />
               <div className="text-sm font-semibold text-[var(--ink)]">未找到该作品</div>
-              <p className="text-xs text-[var(--text-muted)]">可能已被删除，或媒体库尚未完成扫描。</p>
               <button className="btn-primary py-2 text-xs" onClick={goList}><ArrowLeft className="h-3.5 w-3.5" /> 返回媒体库</button>
             </div>
           ) : seasonNo > 0 ? (
@@ -230,20 +228,17 @@ export default function MediaLibraryPage() {
           <div>
             {keyword.trim() ? (
               <>
-                <div className="text-base font-semibold text-[var(--ink)]">没有匹配『{keyword.trim()}』的作品，可清空搜索词</div>
-                <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">也可尝试其他片名关键词，或取消「仅显示已刮削」扩大查看范围。</p>
+                <div className="text-base font-semibold text-[var(--ink)]">没有匹配『{keyword.trim()}』的作品</div>
               </>
             ) : scrapedOnly ? (
               <>
-                <div className="text-base font-semibold text-[var(--ink)]">当前仅显示已刮削作品，可取消『仅显示已刮削』</div>
-                <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">取消后可查看尚未拉取 TMDB 元数据的作品，或点击下方按钮重新扫描刮削。</p>
+                <div className="text-base font-semibold text-[var(--ink)]">当前仅显示已刮削作品</div>
               </>
             ) : (
               <>
                 <div className="text-base font-semibold text-[var(--ink)]">媒体库还没有内容</div>
                 <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
-                  先在「网盘授权」绑定网盘并转存资源，文件会按 Jellyfin 目录层级与文件名模板归入设置的媒体根目录（默认 PanShelve/movies 与 PanShelve/tv），媒体库也只扫描这两个目录；
-                  然后点击「扫描并重新刮削」，即可从 TMDB 拉取海报与元数据，并保存在媒体同目录下。
+                  先在「网盘授权」绑定网盘并转存资源，再点击「扫描并重新刮削」。
                 </p>
               </>
             )}
@@ -329,7 +324,7 @@ function WorkDetail({ item, onGoSeason, onDelete, onDeleteSeason }: {
           {item.originalName && <div className="mt-1 text-xs text-[var(--text-muted)]">{item.originalName}</div>}
           {item.overview ? (
             <p className="mt-4 max-w-3xl text-[14px] leading-relaxed text-[var(--text-secondary)]">{item.overview}</p>
-          ) : <p className="mt-4 text-xs text-[var(--text-muted)]">暂无 TMDB 简介，可点击「扫描并重新刮削」补齐元数据。</p>}
+          ) : <p className="mt-4 text-xs text-[var(--text-muted)]">暂无简介</p>}
 
           <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-[var(--border)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
             {rows.map(r => (
@@ -360,10 +355,10 @@ function WorkDetail({ item, onGoSeason, onDelete, onDeleteSeason }: {
         <div className="panel p-4">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-[var(--ink)]">季目录</h2>
-            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季 · 按季号升序 · 点击任一季查看所有集</span>
+            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季</span>
           </div>
           {seasons.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">未发现 Season XX 季目录，请检查网盘目录结构后重新扫描</div>
+            <div className="py-8 text-center text-xs text-[var(--text-muted)]">未发现季目录</div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {seasons.map((s: any) => (
@@ -490,7 +485,7 @@ function SeasonDetail({ show, seasonNo, onGoSeason, onGoWork, onDeleteSeason }: 
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-[var(--ink)]">全部季</h2>
           <div className="flex items-center gap-3">
-            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季 · 按季号升序</span>
+            <span className="text-[11px] text-[var(--text-muted)]">共 {seasons.length} 季</span>
             <button className="link-more" onClick={onGoWork}>查看作品详情 <ChevronRight className="h-3 w-3" /></button>
           </div>
         </div>
@@ -507,15 +502,11 @@ function SeasonDetail({ show, seasonNo, onGoSeason, onGoWork, onDeleteSeason }: 
       <div className="panel p-4">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-[var(--ink)]">本季剧集</h2>
-          <span className="text-[11px] text-[var(--text-muted)]">
-            共 {episodes.length} 集
-            {season.episodeCount > 0 ? ` · TMDB ${season.episodeCount} 集` : ''}
-            {season.episodeCount > 0 && episodes.length < season.episodeCount ? `（网盘已收录 ${episodes.length} 集）` : ''}
-          </span>
+          <span className="text-[11px] text-[var(--text-muted)]">共 {episodes.length} 集</span>
         </div>
         {episodes.length === 0 ? (
           <div className="py-8 text-center text-xs text-[var(--text-muted)]">
-            尚未记录分集清单，请点击媒体库「扫描并重新刮削」补齐。
+            暂无分集记录
           </div>
         ) : (
           <ol className="divide-y divide-[var(--border)] overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)]">
@@ -640,8 +631,8 @@ function SaveLocalButton({ cacheKey, season = 0, compact = false }: {
 
   const hintId = useId();
   const hint = !preview ? '正在读取本地映射…'
-    : preview.mapped ? `按网盘目录结构与文件名下载到：${preview.localPath}`
-      : `${preview.reason || '未配置本地映射'}；请先在『系统设置 → 媒体根目录与本地映射』配置`;
+    : preview.mapped ? `下载到：${preview.localPath}`
+      : `${preview.reason || '未配置本地映射'}`;
   const disabled = busy || !preview?.mapped;
 
   return (

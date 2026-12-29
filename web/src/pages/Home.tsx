@@ -186,13 +186,13 @@ export default function HomePage() {
         ))}
         {filtered.length === 0 && (
           <div className="panel col-span-full grid h-36 place-items-center text-xs text-[var(--text-muted)]">
-            暂无媒体作品，前往「资源搜索」转存后会自动归位到媒体库
+            暂无媒体作品
           </div>
         )}
       </div>
 
       {/* 最近活动 */}
-      <Section title="最近活动" desc="转存、刮削与频道采集的执行记录" to="/logs" />
+      <Section title="最近活动" to="/logs" />
       <div className="panel divide-y divide-[var(--border)]">
         {recentLogs.length === 0 ? (
           <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">暂无运行日志</div>

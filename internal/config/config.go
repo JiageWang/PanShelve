@@ -17,7 +17,6 @@ type Config struct {
 	Host               string
 	DataDir            string
 	WebDistDir         string
-	PublicBaseURL      string
 	TrustProxyHeaders  bool // 仅反向代理可信时开启，才读取 X-Forwarded-Host / X-Forwarded-Proto / X-Forwarded-For
 	CORSOrigins        []string
 	JWTSecret          string
@@ -47,7 +46,6 @@ func Load() {
 	C.Host = env("HOST", "0.0.0.0")
 	C.DataDir = abs(env("DATA_DIR", "./data"))
 	C.WebDistDir = abs(env("WEB_DIST_DIR", "./web/dist"))
-	C.PublicBaseURL = strings.TrimRight(env("PUBLIC_BASE_URL", ""), "/")
 	C.TrustProxyHeaders = strings.EqualFold(env("TRUST_PROXY_HEADERS", ""), "1") ||
 		strings.EqualFold(env("TRUST_PROXY_HEADERS", ""), "true")
 	C.CORSOrigins = nil

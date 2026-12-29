@@ -29,6 +29,9 @@ RUN printf '%s\n' \
     'set -e' \
     'if [ -n "$PUID" ] && [ "$PUID" != "0" ]; then' \
     '  chown -R "$PUID:$PGID" /data 2>/dev/null || true' \
+    '  for d in $WRITABLE_DIRS; do' \
+    '    [ -d "$d" ] && chown "$PUID:$PGID" "$d" 2>/dev/null || true' \
+    '  done' \
     '  exec gosu "$PUID:$PGID" /usr/local/bin/panshelve' \
     'fi' \
     'exec /usr/local/bin/panshelve' \

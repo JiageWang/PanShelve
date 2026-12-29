@@ -3,7 +3,6 @@ package strm
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -49,21 +48,11 @@ func TestStrmLocalConfigNormalization(t *testing.T) {
 	if got.LocalMovieRoot != "" || got.LocalTVRoot != "" {
 		t.Fatalf("相对路径与 UNC 路径应被拒绝: %+v", got)
 	}
-
-	oldPublic := config.C.PublicBaseURL
-	t.Cleanup(func() { config.C.PublicBaseURL = oldPublic })
-	config.C.PublicBaseURL = "http://10.0.0.5:9090"
-	if u := BaseURL(nil); u != "http://10.0.0.5:9090" {
-		t.Fatalf("BaseURL(nil) 应返回 PUBLIC_BASE_URL，got %s", u)
-	}
-	config.C.PublicBaseURL = ""
-	if u := BaseURL(nil); u != "http://127.0.0.1:"+strconv.Itoa(config.C.Port) {
-		t.Fatalf("BaseURL(nil) 应回退本机地址，got %s", u)
-	}
 }
 
 func TestSyncLocalWritesUpdatesAndCleansStale(t *testing.T) {
 	setupDB(t)
+	config.C.JWTSecret = "unit-test-secret-at-least-16-chars"
 	base := t.TempDir()
 	movieRoot := filepath.Join(base, "movies")
 	tvRoot := filepath.Join(base, "tv")
@@ -81,18 +70,22 @@ func TestSyncLocalWritesUpdatesAndCleansStale(t *testing.T) {
 	insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-m", "沙丘", 2024, "[]")
 	insertPlanItem(t, accID, "tv", "PanShelve/tv/怪奇物语 (2016)", "dir-tv", "怪奇物语", 2016, seasons)
 
-	res, err := SyncLocal("http://127.0.0.1:8099")
+	res, err := SyncLocal(testBaseURL)
 	if err != nil || res.Added != 2 || len(res.Errors) != 0 {
 		t.Fatalf("首次同步失败: %+v err=%v", res, err)
 	}
 	movieFile := filepath.Join(movieRoot, "沙丘 (2024)", "沙丘.2024.2160p.strm")
 	tvFile := filepath.Join(tvRoot, "怪奇物语 (2016)", "Season 01", "怪奇物语.2160p.S01E01.strm")
 	data, err := os.ReadFile(movieFile)
-	if err != nil || !strings.Contains(string(data), "/api/strm/play?") {
+	if err != nil || strings.TrimSpace(string(data)) != PlayURL(testBaseURL, accID, "f1", "沙丘.2024.2160p.mkv") {
 		t.Fatalf("电影 strm 内容错误: %q err=%v", string(data), err)
 	}
-	if _, err := os.Stat(tvFile); err != nil {
-		t.Fatalf("剧集 strm 未写入: %v", err)
+	tvData, err := os.ReadFile(tvFile)
+	if err != nil || strings.TrimSpace(string(tvData)) != PlayURL(testBaseURL, accID, "e1", "怪奇物语.2160p.S01E01.mkv") {
+		t.Fatalf("剧集 strm 内容错误: %q err=%v", string(tvData), err)
+	}
+	if !strings.Contains(string(data), "/api/strm/play?") {
+		t.Fatal("strm 应写入签名播放地址")
 	}
 
 	// 修改网盘文件名后同步：旧规范名清除、新文件生成，用户自有 strm 保留
@@ -101,7 +94,7 @@ func TestSyncLocalWritesUpdatesAndCleansStale(t *testing.T) {
 	if err := os.WriteFile(userOwn, []byte("manual content\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err = SyncLocal("http://127.0.0.1:8099")
+	res, err = SyncLocal(testBaseURL)
 	if err != nil || res.Removed < 1 || res.Added < 1 {
 		t.Fatalf("更新同步结果异常: %+v err=%v", res, err)
 	}
@@ -140,11 +133,11 @@ func TestSyncLocalSkipsCleanupOnListError(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := filepath.Join(staleDir, "失效.2024.2160p.strm")
-	if err := os.WriteFile(stale, []byte("http://127.0.0.1:8099/api/strm/play?a=1&f=old&s=abc\n"), 0o644); err != nil {
+	if err := os.WriteFile(stale, []byte(testBaseURL+"/api/strm/play?a=1&f=f-err&s=old\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := SyncLocal("http://127.0.0.1:8099")
+	res, err := SyncLocal(testBaseURL)
 	if err != nil || len(res.Errors) == 0 {
 		t.Fatalf("列举失败应记录错误: %+v err=%v", res, err)
 	}
@@ -159,7 +152,7 @@ func TestSyncLocalSkipsCleanupOnListError(t *testing.T) {
 func TestSyncLocalRequiresRoot(t *testing.T) {
 	setupDB(t)
 	setStrmRoots(t, "", "")
-	if _, err := SyncLocal("http://127.0.0.1:8099"); err == nil {
+	if _, err := SyncLocal(testBaseURL); err == nil {
 		t.Fatal("未配置本地目录时应返回明确错误")
 	}
 }
@@ -170,7 +163,7 @@ func TestSyncTriggerEligibility(t *testing.T) {
 	s.Strm.LocalMovieRoot = ""
 	s.Strm.LocalTVRoot = ""
 	if SyncNeeded(s) {
-		t.Fatal("未配置目录时不应触发同步")
+		t.Fatal("未配置本地导出目录时不应触发同步")
 	}
 	s.Strm.LocalMovieRoot = "/media/movies"
 	if !SyncNeeded(s) {
@@ -178,7 +171,7 @@ func TestSyncTriggerEligibility(t *testing.T) {
 	}
 	s.Strm.Enabled = false
 	if SyncNeeded(s) {
-		t.Fatal("strm 服务关闭时不应触发同步")
+		t.Fatal("strm 导出关闭时不应触发同步")
 	}
 	s.Strm.Enabled = true
 	s.Scheduler.Enabled = false

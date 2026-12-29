@@ -51,12 +51,10 @@ type NamingConfig struct {
 	TV    string `json:"tv"`
 }
 
-// StrmConfig 控制常驻 strm 播放服务：开启后对外提供一个长期可访问的服务地址，
-// Emby / Jellyfin 直接读取播放列表或 .strm 链接，无需每次单独导出。
+// StrmConfig 控制本地 strm 文件树导出与播放网关：.strm 写入带签名的稳定播放地址，
+// Emby / Jellyfin 扫描本地导出目录即可浏览并播放，播放时由网关实时换取网盘直链。
 type StrmConfig struct {
-	Enabled        bool   `json:"enabled"`        // 关闭后所有 /api/strm/* 播放与清单立即停止服务
-	BaseURL        string `json:"baseUrl"`        // 可选：写入 .strm 文件的播放服务根地址，留空自动按请求 Host / PUBLIC_BASE_URL 推导
-	PlaylistToken  string `json:"playlistToken"`  // 可选：旧 M3U 播放列表访问令牌，保留兼容
+	Enabled        bool   `json:"enabled"`        // 关闭后停止 /api/strm/play 与本地目录同步
 	LocalMovieRoot string `json:"localMovieRoot"` // 本地电影 strm 导出目录，留空不导出电影
 	LocalTVRoot    string `json:"localTVRoot"`    // 本地剧集 strm 导出目录，留空不导出剧集
 	SyncCron       string `json:"syncCron"`       // 本地 strm 目录定时同步周期，默认 30 */2 * * *
@@ -291,7 +289,7 @@ func DefaultSettings() Settings {
 		},
 		Naming: DefaultNaming(),
 		Paths:  DefaultPaths(),
-		Strm:   StrmConfig{Enabled: true, BaseURL: "", SyncCron: DefaultStrmSyncCron},
+		Strm:   StrmConfig{Enabled: true, SyncCron: DefaultStrmSyncCron},
 	}
 }
 

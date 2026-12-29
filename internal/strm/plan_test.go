@@ -1,18 +1,20 @@
 package strm
 
 import (
-	"archive/zip"
-	"bytes"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"panshelve/internal/config"
 	"panshelve/internal/core"
 	"panshelve/internal/db"
 	"panshelve/internal/drives"
 	"panshelve/internal/medialib"
 )
+
+const testBaseURL = "http://192.168.1.10:8099"
 
 type planFakeAdapter struct {
 	*fakeAdapter
@@ -60,6 +62,7 @@ func insertPlanItem(t *testing.T, accID int64, category, folderPath, parentID, t
 
 func TestBuildPlanStandardNamingAndCollision(t *testing.T) {
 	setupDB(t)
+	config.C.JWTSecret = "unit-test-secret-at-least-16-chars"
 	adapter := &planFakeAdapter{filesByDir: map[string][]drives.DriveFile{
 		"dir-m": {
 			{ID: "f1", Name: "沙丘.2024.2160p.BluRay.mkv", Size: 100},
@@ -77,7 +80,7 @@ func TestBuildPlanStandardNamingAndCollision(t *testing.T) {
 	movieKey := insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-m", "沙丘", 2024, "[]")
 	tvKey := insertPlanItem(t, accID, "tv", "PanShelve/tv/怪奇物语 (2016)", "dir-tv", "怪奇物语", 2016, seasons)
 
-	entries, err := BuildPlan(movieKey, 0, "http://127.0.0.1:8099")
+	entries, err := BuildPlan(movieKey, 0, testBaseURL)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("电影计划应包含 2 个规范 strm，got %+v err=%v", entries, err)
 	}
@@ -85,17 +88,26 @@ func TestBuildPlanStandardNamingAndCollision(t *testing.T) {
 		entries[0].StrmName != "沙丘.2024.2160p.strm" {
 		t.Fatalf("电影命名与目录规范错误: %+v", entries[0])
 	}
+	if want := PlayURL(testBaseURL, accID, "f1", "沙丘.2024.2160p.BluRay.mkv"); entries[0].URL != want {
+		t.Fatalf("电影 strm 播放地址错误: got %s want %s", entries[0].URL, want)
+	}
+	if !strings.HasPrefix(entries[0].URL, testBaseURL+"/api/strm/play?") || !strings.Contains(entries[0].URL, "s="+Sign(accID, "f1")) {
+		t.Fatalf("播放地址缺少签名: %s", entries[0].URL)
+	}
 	if entries[1].StrmName != "沙丘.2024.2160p_2.strm" {
 		t.Fatalf("同名冲突应追加确定性后缀，got %+v", entries[1])
 	}
 
-	tvEntries, err := BuildPlan(tvKey, 1, "http://127.0.0.1:8099")
+	tvEntries, err := BuildPlan(tvKey, 1, testBaseURL)
 	if err != nil || len(tvEntries) != 2 {
 		t.Fatalf("剧集计划应包含 2 个可识别分集，got %+v err=%v", tvEntries, err)
 	}
 	if tvEntries[0].StrmPath != "怪奇物语 (2016)/Season 01/怪奇物语.2160p.S01E01.strm" ||
 		tvEntries[1].StrmName != "怪奇物语.2160p.S01E02.strm" {
 		t.Fatalf("剧集命名与目录规范错误: %+v", tvEntries)
+	}
+	if want := PlayURL(testBaseURL, accID, "e1", "怪奇物语.2160p.S01E01.mkv"); tvEntries[0].URL != want {
+		t.Fatalf("剧集 strm 播放地址错误: got %s want %s", tvEntries[0].URL, want)
 	}
 }
 
@@ -117,7 +129,7 @@ func TestBuildPlanFiltersInvalidItems(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries, errs, err := BuildAllEntries("http://127.0.0.1:8099")
+	entries, errs, err := BuildAllEntries(testBaseURL)
 	if err != nil || len(errs) != 0 || len(entries) != 1 || entries[0].FileID != "f-ok" {
 		t.Fatalf("仅应返回有效条目: entries=%+v errs=%v err=%v", entries, errs, err)
 	}
@@ -128,7 +140,7 @@ func TestBuildPlanFiltersInvalidItems(t *testing.T) {
 	if _, err := db.DB.Exec(`UPDATE drive_accounts SET status = 'error' WHERE id = ?`, okAcc); err != nil {
 		t.Fatal(err)
 	}
-	entries, _, err = BuildAllEntries("http://127.0.0.1:8099")
+	entries, _, err = BuildAllEntries(testBaseURL)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("失效账号不应导出任何 strm: entries=%+v err=%v", entries, err)
 	}
@@ -137,30 +149,9 @@ func TestBuildPlanFiltersInvalidItems(t *testing.T) {
 	}
 
 	adapter.errDirs["dir-ok"] = true
-	_, errs, err = BuildAllEntries("http://127.0.0.1:8099")
+	_, errs, err = BuildAllEntries(testBaseURL)
 	if err != nil || len(errs) == 0 {
 		t.Fatalf("列举失败应记入 errs: errs=%v err=%v", errs, err)
-	}
-}
-
-func TestExportZipKeepsCategoryPrefix(t *testing.T) {
-	setupDB(t)
-	adapter := &planFakeAdapter{filesByDir: map[string][]drives.DriveFile{
-		"dir-m": {{ID: "f1", Name: "沙丘.2024.2160p.mkv", Size: 100}},
-	}}
-	accID := insertPlanAccount(t, adapter, "ok")
-	insertPlanItem(t, accID, "movie", "PanShelve/movies/沙丘 (2024)", "dir-m", "沙丘", 2024, "[]")
-
-	data, err := ExportZip("all", true, "http://127.0.0.1:8099")
-	if err != nil {
-		t.Fatal(err)
-	}
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(zr.File) != 1 {
-		t.Fatalf("ZIP 应包含 1 个 strm: err=%v", err)
-	}
-	if zr.File[0].Name != "movies/沙丘 (2024)/沙丘.2024.2160p.strm" {
-		t.Fatalf("ZIP 应保留分类目录前缀，got %s", zr.File[0].Name)
 	}
 }
 
@@ -173,7 +164,7 @@ func TestBuildAllEntriesBeyond500Items(t *testing.T) {
 		adapter.filesByDir[id] = []drives.DriveFile{{ID: "f-" + id, Name: "沙丘.2024.2160p.mkv", Size: 100}}
 		insertPlanItem(t, accID, "movie", fmt.Sprintf("PanShelve/movies/沙丘%d (2024)", i), id, fmt.Sprintf("沙丘%d", i), 2024, "[]")
 	}
-	entries, errs, err := BuildAllEntries("http://127.0.0.1:8099")
+	entries, errs, err := BuildAllEntries(testBaseURL)
 	if err != nil || len(errs) != 0 || len(entries) != 505 {
 		t.Fatalf("超过 500 部作品不应截断: entries=%d errs=%v err=%v", len(entries), errs, err)
 	}
@@ -197,7 +188,7 @@ func TestCollectEntriesGlobalCollision(t *testing.T) {
 		}
 		items = append(items, *it)
 	}
-	entries, errs := CollectEntries(items, "http://127.0.0.1:8099")
+	entries, errs := CollectEntries(items, testBaseURL)
 	if len(errs) != 0 || len(entries) != 2 || entries[0].StrmPath == entries[1].StrmPath {
 		t.Fatalf("跨作品同名应全局避让: entries=%+v errs=%v", entries, errs)
 	}

@@ -391,7 +391,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
           <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5">
             <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
             <input ref={inputRef} className="h-10 min-w-0 flex-1 bg-transparent text-[14px] text-[var(--ink)] outline-none placeholder:text-[var(--text-muted)]"
-              placeholder="搜索电影、剧集名称或发行标签，如：沙丘 2160p" value={keyword}
+              placeholder="搜索电影、剧集名称或发行标签" value={keyword}
               onChange={e => setKeyword(e.target.value)} onKeyDown={e => e.key === 'Enter' && runSearch()} />
           </div>
           {loading ? (
@@ -411,8 +411,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
           </label>
           <div className="flex flex-wrap gap-2">
             <button className={`btn-ghost h-8 py-0 text-xs ${showFilters ? 'border-[var(--brand)]/40 bg-[var(--brand-pale)] text-[var(--brand-soft)]' : ''}`}
-              aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}
-              title="搜索前可预设筛选条件，搜索后即时过滤已获取结果">
+              aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
               <Filter className="h-3.5 w-3.5" /> 筛选条件 {filterCount > 0 && <span className="rounded-full bg-[var(--ink)] px-1.5 text-[11px] font-bold text-white">{filterCount}</span>}
             </button>
             <button className="btn-ghost h-8 py-0 text-xs" onClick={() => { setPasteOpen(true); setPasteErr(''); }}>
@@ -483,7 +482,6 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
                     <RotateCcw className="h-3.5 w-3.5" /> 重置筛选
                   </button>
                 )}
-                <span className="text-[11px] text-[var(--text-muted)]">搜索前可预设，结果中即时生效</span>
               </div>
             </div>
           </div>
@@ -498,9 +496,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--brand)]" />
             实时搜索中{channelsTotal > 0 ? ` · 频道 ${channelsDone}/${channelsTotal}` : ''}
           </span>
-        )}{hasResults
-          ? `命中 ${visible.length} / ${items.length} 条结果`
-          : '点击「筛选条件」可预设网盘、分辨率、评分、体积、HDR、语言与排序'}</span>
+        )}{hasResults ? `命中 ${visible.length} / ${items.length} 条结果` : ''}</span>
         {hasResults && filterCount > 0 && (
           <button className="inline-flex items-center gap-1 text-[var(--brand-soft)] hover:underline" onClick={resetFilters}>
             <X className="h-3 w-3" /> 清除全部筛选
@@ -509,7 +505,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
       </div>
 
       {visible.length === 0 ? (
-        <Empty text={loading ? '正在实时抓取并载入结果，可随时点「停止搜索」...' : (filterCount > 0 ? '当前筛选条件下无结果，试试放宽条件' : '输入关键词后点击「搜索资源」，或点击「粘贴分享链接」直接读取并转存')} />
+        <Empty text={loading ? '正在搜索…' : (filterCount > 0 ? '无匹配结果' : '输入关键词开始搜索')} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visible.map(r => (
@@ -562,7 +558,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
               <div>
                 <h3 className="text-[16px] font-bold">选择转存类型与范围</h3>
                 <p className="mt-1 text-xs text-[var(--text-muted)]" title={preview.resource.rawTitle}>
-                  {preview.resource.rawTitle} · 转存后按 Jellyfin 目录与命名模板自动归位
+                  {preview.resource.rawTitle}
                 </p>
               </div>
               <button className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]" aria-label="关闭" onClick={closePreview}><X className="h-4 w-4" /></button>
@@ -594,9 +590,9 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
                     <input type="checkbox" checked={pvAllSeasons}
                       onChange={() => setPvSeasons(pvAllSeasons ? [] : pvSeasonsList.map(g => g.season))}
                       className="accent-[var(--brand)]" />
-                    全部季（一次性转存所有季）
+                    全部季
                   </label>
-                  <span className="text-[11px] text-[var(--text-muted)]">共 {pvSeasonsList.length} 季 · 或单独勾选指定季</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">共 {pvSeasonsList.length} 季</span>
                 </div>
 
                 {pvSeasonsList.length === 0 && (
@@ -633,7 +629,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
                         {open && (
                           <div className="border-t border-[var(--border)] px-3 py-2">
                             <div className="mb-1.5 text-[11px] text-[var(--text-muted)]">
-                              按集自动去重并择优（{g.candidateCount} 个候选 → {g.slotCount} 个文件），按模板重命名后归入本季目录
+                              {g.candidateCount} 个候选 → {g.slotCount} 个文件
                             </div>
                             <div className="max-h-40 space-y-1 overflow-y-auto">
                               {(g.slots || []).map((s: any, idx: number) => (
@@ -702,7 +698,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
                   setManualOpen(!manualOpen);
                   setManualTitle(prev => prev || preview.data.plan?.title || preview.resource.title || '');
                 }}>
-                  {manualOpen ? '收起手动指定' : '元数据不对？手动指定标题'}
+                  {manualOpen ? '收起手动指定' : '手动指定标题'}
                 </button>
               </div>
             )}
@@ -710,8 +706,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
             {manualOpen && !pvLoading && (
               <div className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--input)] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-medium text-[var(--ink)]">手动输入标题获取元数据</div>
-                  <div className="text-[11px] text-[var(--text-muted)]">从查询结果中确认作品后，按权威标题/年份重新预览归位路径</div>
+                  <div className="text-xs font-medium text-[var(--ink)]">手动指定标题</div>
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <input className="input min-w-[200px] flex-1 py-2 text-xs" placeholder="输入准确片名，如：沙丘2 / Dune Part Two"
@@ -763,7 +758,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
                 {!pvTmdbOK && !pvLoading && (
                   <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--warning)]">
                     <input type="checkbox" checked={allowNoMeta} onChange={e => setAllowNoMeta(e.target.checked)} className="accent-[var(--brand)]" />
-                    不获取元数据，仍转存到 temp
+                    不获取元数据，转存到 temp
                   </label>
                 )}
               </div>
@@ -795,16 +790,14 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-[16px] font-bold">输入网盘分享地址</h3>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                  支持百度网盘 / 115 / 夸克 / 阿里云盘；可包含提取码或夸克目录片段（#/list/share/...），确定后直接读取并按常规流程转存
-                </p>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">支持百度网盘 / 115 / 夸克 / 阿里云盘</p>
               </div>
               <button className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]" aria-label="关闭" disabled={pasteBusy} onClick={() => setPasteOpen(false)}><X className="h-4 w-4" /></button>
             </div>
             <div className="mt-4">
               <label className="label" htmlFor="share-url-input">网盘分享地址</label>
               <input id="share-url-input" autoFocus className="input font-mono text-xs"
-                placeholder="https://pan.quark.cn/s/01a9cde25802#/list/share/d7ee2e0cbe154afa880f18010ade57ba"
+                placeholder="https://pan.quark.cn/s/..."
                 value={pasteUrl} onChange={e => { setPasteUrl(e.target.value); setPasteErr(''); }}
                 onKeyDown={e => { if (e.key === 'Enter' && !pasteBusy) void confirmPasteShare(); }} />
               {pasteErr && (
@@ -813,8 +806,7 @@ export default function SearchPage({ focusTick = 0, active = true }: { focusTick
                 </div>
               )}
             </div>
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-              <span className="text-[11px] text-[var(--text-muted)]">将自动读取分享目录并打开转存预览</span>
+            <div className="mt-4 flex justify-end gap-3 border-t border-[var(--border)] pt-4">
               <div className="flex shrink-0 gap-2">
                 <button className="btn-ghost py-2 text-xs" disabled={pasteBusy} onClick={() => setPasteOpen(false)}>取消</button>
                 <button className="btn-primary py-2 text-xs" disabled={pasteBusy} onClick={() => void confirmPasteShare()}>

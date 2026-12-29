@@ -5,27 +5,50 @@ services:
     container_name: panshelve
     restart: unless-stopped
     ports:
-      - "8099:8099"
+      - "${PORT:-8099}:8099"
     environment:
       TZ: "Asia/Shanghai"
-      PUID: "1000"
-      PGID: "1000"
-      # 留空则自动生成 48 字节随机密钥并持久化到 ./data/.jwt_secret；
-      # 自定义需至少 32 字符且不得为示例占位符
-      JWT_SECRET: "${JWT_SECRET:-}"
+      # 与宿主机挂载目录的属主保持一致，用 `id -u` / `id -g` 查看
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+
+      # ── 初始管理员账号（仅首次建库时生效，之后在网页「登录 / 修改密码」中变更）──
       INIT_ADMIN_USER: "${INIT_ADMIN_USER:-admin}"
-      # 留空则生成随机初始密码写入 ./data/.init_admin_password，首次登录强制修改
+      # 留空更安全：自动生成 18 位随机密码写入 /data/.init_admin_password（0600），首次登录强制改密
+      # 自定义：在 .env 中填写 ≥8 位强密码（不得为示例密码）；修改该变量不会重置已存在的账号密码
       INIT_ADMIN_PASSWORD: "${INIT_ADMIN_PASSWORD:-}"
-      # 国内 NAS 访问 Telegram / TMDB 时配置代理（留空则直连）
-      PROXY_URL: "${PROXY_URL:-}"
-      # 反代部署时指定对外根地址；仅当反代可信时才开启 X-Forwarded-* 信任
-      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+
+      # ── 反向代理（可选）──
+      # .strm 播放地址自动取运行地址与端口，无需配置对外基址；
+      # 仅在可信反代下开启，使推导地址采信 X-Forwarded-Host / Proto
       TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-0}"
       CORS_ORIGINS: "${CORS_ORIGINS:-}"
-      # 可选：本机浏览器调试地址（仅允许 127.0.0.1 / localhost / ::1），用于 CDP 读取已登录 Cookie
-      CDP_URL: "${CDP_URL:-}"
+      PORT: "${PORT:-8099}"
+
+      # ── 网络代理（国内 NAS 访问 TMDB / Telegram 时填写，如 http://host.docker.internal:7890）──
+      PROXY_URL: "${PROXY_URL:-}"
+
+      # 仅修正以下挂载根目录的属主，不递归改动已有媒体文件
+      WRITABLE_DIRS: "/media/downloads/movies /media/downloads/tv /media/strm/movies /media/strm/tv"
+
+      # 不配置 JWT_SECRET：留空由程序自动生成 48 字节随机密钥并持久化到 /data/.jwt_secret（0600），
+      # 同时用于 JWT 签名与网盘 Cookie/Token 加密派生；删除或替换该文件会导致已授权网盘需重新登录。
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # 仅持久化 SQLite 数据库、海报缓存与 JWT 密钥；媒体文件全部留在网盘中，无需挂载媒体目录
+      # 1) 程序数据：SQLite 数据库、海报缓存、.jwt_secret、.init_admin_password
       - ./data:/data
+
+      # 2) 网盘路径不需要本地挂载：视频始终留在网盘，默认 /PanShelve/movies、/PanShelve/tv、
+      #    /PanShelve/temp，可在网页「系统设置 → 媒体根目录与本地映射」中调整（无需映射 docker 卷）。
+
+      # 3) 本地视频下载目录：对应网页「系统设置 → 媒体根目录与本地映射 → 本地电影/剧集根目录」
+      #    网页填写的容器内绝对路径必须与下面右侧路径完全一致
+      - ./media/downloads/movies:/media/downloads/movies
+      - ./media/downloads/tv:/media/downloads/tv
+
+      # 4) strm 导出目录：对应网页「系统设置 → strm 本地目录 → 本地电影/剧集 strm 目录」
+      #    只存放 .strm 文本文件（内容为带签名的稳定播放地址），供 Emby / Jellyfin 添加为媒体库；
+      #    播放时由 PanShelve 实时换取网盘直链并透传 Range；无需额外挂载网盘到本地
+      - ./media/strm/movies:/media/strm/movies
+      - ./media/strm/tv:/media/strm/tv

@@ -8,10 +8,10 @@ package strm
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -27,31 +27,13 @@ import (
 	"panshelve/internal/drives"
 )
 
-// 签名域分隔符保持历史值不变，避免品牌改名导致已生成的 .strm 与播放列表订阅全部失效。
+// 签名域分隔符保持历史值不变，避免品牌改名导致已生成的 .strm 播放地址失效。
 const (
-	signPrefix         = "cmh-strm-v1:"
-	playlistSignPrefix = "cmh-playlist-v1:"
-	linkTTL            = 3 * time.Minute
+	signPrefix = "cmh-strm-v1:"
+	linkTTL    = 3 * time.Minute
 )
 
 var validHostRe = regexp.MustCompile(`^[A-Za-z0-9.\-\[\]:]+$`)
-
-// PlaylistToken 返回播放列表访问令牌：优先使用设置中可轮换的令牌；
-// 未显式设置时由 JWTSecret 派生稳定值，保证既有订阅地址在升级后继续可用。
-func PlaylistToken() string {
-	if t := strings.TrimSpace(db.GetSettings().Strm.PlaylistToken); t != "" {
-		return t
-	}
-	mac := hmac.New(sha256.New, []byte(config.C.JWTSecret))
-	_, _ = mac.Write([]byte(playlistSignPrefix))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
-// VerifyPlaylistToken 恒定时间比对播放列表令牌，避免免登录清单被任意枚举。
-func VerifyPlaylistToken(token string) bool {
-	want := PlaylistToken()
-	return token != "" && subtle.ConstantTimeCompare([]byte(want), []byte(token)) == 1
-}
 
 // Sign 生成账号 + 文件维度的不可伪造签名（长期有效，保证已写入的 .strm 文件不失效）。
 func Sign(accountID int64, fileID string) string {
@@ -73,20 +55,21 @@ func Enabled() bool {
 	return db.GetSettings().Strm.Enabled
 }
 
-// BaseURL 推导播放器可访问的服务根地址；优先使用设置页配置的对外地址，
-// 其次使用 PUBLIC_BASE_URL（反代 / 容器场景），最后按当前请求 Host 推导。
+var (
+	baseMu         sync.Mutex
+	observedHost   string
+	observedScheme string
+)
+
+// BaseURL 自动推导播放器可访问的服务根地址，无需任何配置：有 HTTP 请求时取当前访问地址与端口；
+// 定时/事件触发时复用最近一次访问地址，尚未访问过则探测本机局域网 IPv4 加运行端口，
+// 最后回退 127.0.0.1:<port>。
 // X-Forwarded-Host / X-Forwarded-Proto 仅在 TRUST_PROXY_HEADERS 显式开启时才采信，
 // 防止外部直接伪造 Host 生成指向第三方域名的带签名播放链接。
 func BaseURL(r *http.Request) string {
-	if b := strings.TrimSpace(db.GetSettings().Strm.BaseURL); b != "" {
-		return strings.TrimRight(b, "/")
-	}
-	if b := strings.TrimSpace(config.C.PublicBaseURL); b != "" {
-		return strings.TrimRight(b, "/")
-	}
 	scheme := "http"
-	trusted := config.C.TrustProxyHeaders
 	host := ""
+	trusted := config.C.TrustProxyHeaders
 	if r != nil {
 		if r.TLS != nil || (trusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
 			scheme = "https"
@@ -97,11 +80,61 @@ func BaseURL(r *http.Request) string {
 		if host == "" {
 			host = strings.TrimSpace(r.Host)
 		}
+		if validHostRe.MatchString(host) {
+			baseMu.Lock()
+			observedHost, observedScheme = host, scheme
+			baseMu.Unlock()
+			return scheme + "://" + host
+		}
 	}
-	if !validHostRe.MatchString(host) {
-		host = "127.0.0.1:" + strconv.Itoa(config.C.Port)
+	baseMu.Lock()
+	host, scheme = observedHost, observedScheme
+	baseMu.Unlock()
+	if host != "" && validHostRe.MatchString(host) {
+		return scheme + "://" + host
 	}
-	return scheme + "://" + host
+	if ip := localIPv4(); ip != "" {
+		return "http://" + ip + ":" + strconv.Itoa(config.C.Port)
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(config.C.Port)
+}
+
+// localIPv4 探测本机默认出口网卡的 IPv4，供无人访问服务时的定时同步生成局域网可达地址。
+func localIPv4() string {
+	if conn, err := net.DialTimeout("udp", "8.8.8.8:80", 200*time.Millisecond); err == nil {
+		defer conn.Close()
+		if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil {
+			if ip4 := addr.IP.To4(); ip4 != nil && !ip4.IsLoopback() {
+				return ip4.String()
+			}
+		}
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip4 := ip.To4(); ip4 != nil && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() {
+				return ip4.String()
+			}
+		}
+	}
+	return ""
 }
 
 // PlayURL 返回一个稳定的、无需 Bearer 头的播放地址，可直接写入 .strm 文件。
@@ -135,7 +168,6 @@ var (
 
 // ClearLinkCache 清除直链缓存（账号凭据变更或删除时调用）。
 func ClearLinkCache(accountID int64) {
-	ClearServiceCache()
 	linkMu.Lock()
 	defer linkMu.Unlock()
 	prefix := strconv.FormatInt(accountID, 10) + ":"

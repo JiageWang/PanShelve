@@ -18,8 +18,8 @@ const NAMING_TYPES = [
 ] as const;
 const DEFAULT_PATHS = { movieRoot: '/PanShelve/movies', tvRoot: '/PanShelve/tv', localMovieRoot: '', localTVRoot: '' };
 const LOCAL_MAPPINGS = [
-  { key: 'movie', label: '电影', cloudKey: 'movieRoot', localKey: 'localMovieRoot', defaultCloud: '/PanShelve/movies', placeholder: '例如 /Volumes/Media/Movies 或 D:/Media/Movies' },
-  { key: 'tv', label: '剧集', cloudKey: 'tvRoot', localKey: 'localTVRoot', defaultCloud: '/PanShelve/tv', placeholder: '例如 /Volumes/Media/TV 或 D:/Media/TV' },
+  { key: 'movie', label: '电影', cloudKey: 'movieRoot', localKey: 'localMovieRoot', defaultCloud: '/PanShelve/movies', placeholder: '/Volumes/Media/Movies 或 D:/Media/Movies' },
+  { key: 'tv', label: '剧集', cloudKey: 'tvRoot', localKey: 'localTVRoot', defaultCloud: '/PanShelve/tv', placeholder: '/Volumes/Media/TV 或 D:/Media/TV' },
 ] as const;
 
 type SaveState = 'saved' | 'saving' | 'error';
@@ -36,7 +36,6 @@ export default function SettingsPage({ onToast }: {
   const [newPass, setNewPass] = useState('');
   const [testing, setTesting] = useState(false);
   const [proxyMsg, setProxyMsg] = useState('');
-  const [showBaseUrl, setShowBaseUrl] = useState(false);
   const [syncStatus, setSyncStatus] = useState<any>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -112,7 +111,7 @@ export default function SettingsPage({ onToast }: {
     a.download = 'panshelve-settings.json';
     a.click();
     URL.revokeObjectURL(a.href);
-    notice('配置已导出，文件含密钥信息，请妥善保管');
+    notice('配置已导出（含密钥，请妥善保管）');
   };
 
   // 立即同步前先把未落盘的配置刷入服务端，避免防抖期间点击导致按旧配置导出
@@ -157,7 +156,7 @@ export default function SettingsPage({ onToast }: {
       setOldPass(''); setNewPass('');
       await post('/api/auth/logout').catch(() => {});
       setToken('');
-      notice('密码已修改，所有旧登录会话已失效，请重新登录');
+      notice('密码已修改，请重新登录');
       setTimeout(() => window.dispatchEvent(new Event('panshelve:logout')), 800);
     } catch (err: any) { notice(err.message || '修改失败', false); }
   };
@@ -177,7 +176,7 @@ export default function SettingsPage({ onToast }: {
     const cfg = namingData?.presets?.[key];
     if (!cfg) return;
     setS((prev: any) => ({ ...prev, naming: structuredClone(cfg) }));
-    notice(`已套用「${PRESET_LABELS[key] || key}」模板，即将自动保存并生效`);
+    notice(`已套用「${PRESET_LABELS[key] || key}」模板`);
   };
 
   const up = (field: string, value: any) => {
@@ -190,7 +189,7 @@ export default function SettingsPage({ onToast }: {
     <div className="flex flex-wrap items-end justify-between gap-3 pb-5">
       <div>
         <h1 className="text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">系统设置</h1>
-        <p className="mt-1 text-[12px] text-[var(--text-muted)]">所有修改在 0.65 秒后自动保存并即时生效，无需手动提交</p>
+        <p className="mt-1 text-[12px] text-[var(--text-muted)]">修改自动保存并即时生效</p>
       </div>
       <div className="flex items-center gap-2">
         <span className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium ${
@@ -228,7 +227,7 @@ export default function SettingsPage({ onToast }: {
         </div>
       )}
 
-        <Section title="管理员密码" desc="首次使用默认密码登录后建议立即修改；修改后所有旧登录会话立即失效">
+        <Section title="管理员密码">
           <form onSubmit={changePass} className="flex flex-wrap items-end gap-3">
             <Field label="原密码"><input className="input w-56" type="password" placeholder="请输入当前密码" value={oldPass} onChange={e => setOldPass(e.target.value)} required /></Field>
             <Field label="新密码"><input className="input w-56" type="password" placeholder="至少 6 位" value={newPass} onChange={e => setNewPass(e.target.value)} required /></Field>
@@ -236,16 +235,15 @@ export default function SettingsPage({ onToast }: {
           </form>
         </Section>
 
-          <Section title="元数据刮削" desc="电影、剧集的标题、年份、季集、海报与评分统一取自 TMDB">
+          <Section title="元数据刮削">
             <div className="grid gap-4 md:grid-cols-3">
               <Field label="TMDB API Key"><input className="input" type="password" placeholder="在 themoviedb.org 申请" value={s.tmdb.apiKey} onChange={e => upd('tmdb.apiKey', e.target.value)} /></Field>
               <Field label="TMDB 语言"><input className="input" value={s.tmdb.language} onChange={e => upd('tmdb.language', e.target.value)} /></Field>
               <Field label="TMDB 地区"><input className="input" value={s.tmdb.region} onChange={e => upd('tmdb.region', e.target.value)} /></Field>
             </div>
-            <p className="mt-3 text-[11px] text-[var(--text-muted)]">作品目录按 Jellyfin 规范自动创建在媒体根目录下（默认 <code className="font-mono">PanShelve/movies</code> 与 <code className="font-mono">PanShelve/tv</code>），媒体库扫描与转存归位使用同一路径；可在「媒体目录」自定义，无需配置本地媒体库路径。</p>
           </Section>
 
-          <Section title="标准化命名模板" desc="模板仅用于文件名（扩展名自动追加）；作品目录固定按 Jellyfin 规范由 TMDB 元数据自动创建">
+          <Section title="标准化命名模板" desc="仅用于文件名，扩展名自动追加">
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-[var(--text-muted)]">快速套用：</span>
@@ -277,12 +275,12 @@ export default function SettingsPage({ onToast }: {
                 <span className="font-mono tabular-nums text-[var(--text-secondary)]">
                   {(namingData?.variables || ['{title}', '{originalTitle}', '{year}', '{tmdbId}', '{resolution}', '{source}', '{codec}', '{audio}', '{hdr}', '{season:02d}', '{episode:02d}', '{episodeTitle}']).join(' ')}
                 </span>
-                ：02d 表示补零两位（如 S01E02）；值为空的变量会自动省略对应标签。目录层级不受模板影响。
+                （02d 补零两位）
               </div>
             </div>
           </Section>
 
-        <Section title="媒体根目录与本地映射" desc="网盘目录用于转存归位与媒体库扫描；本地目录用于媒体库详情「保存到本地」，按网盘原结构与文件名下载">
+        <Section title="媒体根目录与本地映射">
           <div className="space-y-4">
             <div className="grid min-w-0 gap-4 md:grid-cols-2">
               {LOCAL_MAPPINGS.map(m => {
@@ -297,22 +295,19 @@ export default function SettingsPage({ onToast }: {
                     <Field label={`网盘${m.label}根目录`}>
                       <input className="input font-mono tabular-nums text-xs" placeholder={m.defaultCloud} value={cloud}
                         onChange={e => up(m.cloudKey, e.target.value)} />
-                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">默认 <span className="font-mono">{m.defaultCloud}</span>，支持多级目录</p>
                     </Field>
                     <div className="my-2 flex items-center gap-2 text-[11px] text-[var(--brand)]">
-                      <span className="h-px flex-1 bg-[var(--border)]" /> ↓ 映射到本地地址 <span className="h-px flex-1 bg-[var(--border)]" />
+                      <span className="h-px flex-1 bg-[var(--border)]" /> ↓ <span className="h-px flex-1 bg-[var(--border)]" />
                     </div>
                     <Field label={`本地${m.label}根目录（可选）`}>
                       <input className="input font-mono tabular-nums text-xs" placeholder={m.placeholder} value={local}
                         onChange={e => up(m.localKey, e.target.value)} />
-                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">留空则不启用本地保存；支持 POSIX / Windows 绝对路径</p>
                     </Field>
                   </div>
                 );
               })}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-              <span>网盘暂存目录自动取两者共同父目录下的 <span className="font-mono">temp</span>（默认 <span className="font-mono">/PanShelve/temp</span>）；本地目录需运行 PanShelve 的主机可写，Docker 需挂载对应卷。已归档媒体不会因修改路径被迁移或删除。</span>
+            <div className="flex justify-end">
               <button type="button" className="btn-ghost h-8 py-0 text-xs" onClick={resetPaths}>
                 <RotateCcw className="h-3.5 w-3.5" /> 恢复默认路径
               </button>
@@ -320,63 +315,45 @@ export default function SettingsPage({ onToast }: {
           </div>
         </Section>
 
-        <Section title="strm 本地目录" desc="将媒体库有效资源按当前目录与命名规范导出为本地 .strm 文件树，供 Emby / Jellyfin 直接挂载；定时自动更新">
+        <Section title="strm 本地目录" desc="导出本地 .strm 文件供 Emby / Jellyfin 扫描播放">
           <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="checkbox" checked={s.strm?.enabled !== false} onChange={e => upd('strm.enabled', e.target.checked)} />
-            启用 strm 播放服务（.strm 文件播放依赖此服务，关闭期间停止同步）
+            启用 strm 播放网关与目录同步
           </label>
 
-          <div className={`mt-3 grid gap-4 md:grid-cols-2 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
-            <Field label="本地电影 strm 目录">
-              <input className="input font-mono tabular-nums text-xs" placeholder="/media/movies 或 D:/Media/strm/movies"
-                value={s.strm?.localMovieRoot || ''} onChange={e => upd('strm.localMovieRoot', e.target.value)} />
-            </Field>
-            <Field label="本地剧集 strm 目录">
-              <input className="input font-mono tabular-nums text-xs" placeholder="/media/tv 或 D:/Media/strm/tv"
-                value={s.strm?.localTVRoot || ''} onChange={e => upd('strm.localTVRoot', e.target.value)} />
-            </Field>
-          </div>
-
-          <div className={`mt-3 flex flex-wrap items-end gap-3 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
-            <Field label="同步周期 Cron">
-              <input className="input font-mono tabular-nums text-xs" placeholder="30 */2 * * *"
-                value={s.strm?.syncCron || '30 */2 * * *'} onChange={e => upd('strm.syncCron', e.target.value)} />
-            </Field>
-            <button type="button" className="btn-primary h-9" disabled={syncing || s.strm?.enabled === false} onClick={syncNow}>
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? '同步中...' : '立即同步'}
-            </button>
-          </div>
-
-          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            两类目录各自留空即不导出该类；需运行 PanShelve 的主机可写，Docker 需挂载对应卷。仅清理由 PanShelve 生成的过期 .strm，不触碰用户自有文件。
-            {syncStatus?.lastSyncAt && (
-              <span className="ml-1 text-[var(--text-secondary)]">
-                上次同步 {syncStatus.lastSyncAt}：新增 {syncStatus.lastResult?.added ?? 0} · 更新 {syncStatus.lastResult?.updated ?? 0} · 清理 {syncStatus.lastResult?.removed ?? 0}
-                {syncStatus.lastResult?.errors?.length ? ` · ${syncStatus.lastResult.errors.length} 个错误` : ''}
-              </span>
-            )}
-          </p>
-
-          <div className="mt-3">
-            <button type="button" className="btn-ghost h-8 py-0 text-xs" aria-expanded={showBaseUrl} onClick={() => setShowBaseUrl(v => !v)}>
-              <Globe className="h-3.5 w-3.5" /> 自定义访问地址
-            </button>
-          </div>
-          {showBaseUrl && (
-            <div className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
-              <Field label="自定义访问地址（可选）">
-                <input className="input" placeholder="留空自动按当前访问地址推导，如 http://192.168.1.10:8099"
-                  value={s.strm?.baseUrl || ''} onChange={e => upd('strm.baseUrl', e.target.value)} />
+          <div className={`mt-3 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label="本地电影 strm 目录">
+                <input className="input font-mono tabular-nums text-xs" placeholder="/media/strm/movies"
+                  value={s.strm?.localMovieRoot || ''} onChange={e => upd('strm.localMovieRoot', e.target.value)} />
               </Field>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                该地址写入每个 .strm 文件，供 Emby / Jellyfin 换取网盘直链；Docker 或反向代理部署时若自动地址不可达，在此填写播放器实际可访问的地址。
-              </p>
+              <Field label="本地剧集 strm 目录">
+                <input className="input font-mono tabular-nums text-xs" placeholder="/media/strm/tv"
+                  value={s.strm?.localTVRoot || ''} onChange={e => upd('strm.localTVRoot', e.target.value)} />
+              </Field>
             </div>
+
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <Field label="同步周期 Cron">
+                <input className="input font-mono tabular-nums text-xs" placeholder="30 */2 * * *"
+                  value={s.strm?.syncCron || '30 */2 * * *'} onChange={e => upd('strm.syncCron', e.target.value)} />
+              </Field>
+              <button type="button" className="btn-primary h-9" disabled={syncing || s.strm?.enabled === false} onClick={syncNow}>
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? '同步中...' : '立即同步'}
+              </button>
+            </div>
+          </div>
+
+          {syncStatus?.lastSyncAt && (
+            <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+              上次同步 {syncStatus.lastSyncAt}：新增 {syncStatus.lastResult?.added ?? 0} · 更新 {syncStatus.lastResult?.updated ?? 0} · 清理 {syncStatus.lastResult?.removed ?? 0}
+              {syncStatus.lastResult?.errors?.length ? ` · ${syncStatus.lastResult.errors.length} 个错误` : ''}
+            </p>
           )}
         </Section>
 
-        <Section title="网络与自动化" desc="Telegram / TMDB 在国内 NAS 通常需要代理">
+        <Section title="网络与自动化">
           <div className="grid gap-4 md:grid-cols-3">
             <Field label="代理地址（http / socks5）"><input className="input" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
             <Field label="频道扫描 Cron"><input className="input" value={s.scheduler.scanCron} onChange={e => upd('scheduler.scanCron', e.target.value)} /></Field>
@@ -391,7 +368,6 @@ export default function SettingsPage({ onToast }: {
             </button>
             <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={s.scheduler.enabled} onChange={e => upd('scheduler.enabled', e.target.checked)} /> 启用定时任务</label>
           </div>
-          <p className="mt-2 text-[11px] text-[var(--text-muted)]">「测试 Telegram 连接」直接使用当前表单填写的代理临时试连，无需等待自动保存；「自动重选次数上限」同时决定任务页失败任务可手动重试的次数。</p>
           {proxyMsg && <div role="status" className="notice notice-info mt-3">{proxyMsg}</div>}
         </Section>
       </div>

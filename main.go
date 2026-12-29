@@ -88,16 +88,8 @@ func main() {
 	slog.Info("服务已停止")
 }
 
-var warnStrmLocalBaseOnce sync.Once
-
-// runStrmLocalSync 由定时任务与事件触发调用；未配置对外地址时提示写入的 .strm 仅本机可达。
+// runStrmLocalSync 由定时任务与事件触发调用，播放地址自动取运行时地址与端口。
 func runStrmLocalSync() {
-	st := db.GetSettings().Strm
-	if st.BaseURL == "" && config.C.PublicBaseURL == "" {
-		warnStrmLocalBaseOnce.Do(func() {
-			core.LogWarn("Strm", "未配置自定义访问地址，定时同步写入的 .strm 将使用 127.0.0.1 地址；若播放器不在本机，请在「设置 → strm 本地目录 → 自定义访问地址」填写可访问地址")
-		})
-	}
 	_, _ = strm.SyncLocal(strm.BaseURL(nil))
 }
 

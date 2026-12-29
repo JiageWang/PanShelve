@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, RefreshCw, Search } from 'lucide-react';
+import { RefreshCw, Search } from 'lucide-react';
 import { get } from '../lib/api';
 import { Empty } from '../lib/ui';
 
@@ -86,9 +86,6 @@ export default function LogsPage({ tick }: { tick: number }) {
               {l.detail && <pre className="w-full overflow-x-auto whitespace-pre-wrap rounded-[6px] bg-[var(--surface-subtle)] p-2 text-[11px] text-[var(--text-secondary)]">{typeof l.detail === 'string' ? l.detail : JSON.stringify(l.detail)}</pre>}
             </div>
           ))}
-        </div>
-        <div className="mt-3 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-          <Activity className="h-3.5 w-3.5" /> 日志实时记录转存、刮削、网盘保活与调度任务的执行情况，最多展示最近 300 条。
         </div>
       </section>
     </div>

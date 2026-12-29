@@ -22,15 +22,6 @@ type LocalPreview struct {
 	LocalPath string `json:"localPath,omitempty"`
 }
 
-// LocalSaveResult 是一次「保存到本地地址」的写入结果。
-type LocalSaveResult struct {
-	LocalPath string   `json:"localPath"`
-	CloudPath string   `json:"cloudPath"`
-	LocalRoot string   `json:"localRoot"`
-	Files     []string `json:"files"`
-	Count     int      `json:"count"`
-}
-
 // LocalTarget 按「网盘电影/剧集根目录 → 本地电影/剧集根目录」的映射关系，
 // 将媒体库作品（或指定季）的网盘目录换算为本地目标目录，不做任何写盘操作。
 func LocalTarget(it *medialib.MediaItem, season int) (LocalPreview, error) {
@@ -112,65 +103,6 @@ func LocalPreviewByKey(cacheKey string, season int) (LocalPreview, error) {
 	return LocalTarget(it, season)
 }
 
-// SaveLocal 将某部作品（或剧集某一季）的 .strm 播放文件按目录映射一键写入本地文件系统。
-// 保留为 strm 导出旧入口；媒体库「保存到本地」现走 pipeline 真实文件下载任务。
-// 仅写入体积很小的 .strm 文本文件，不下载任何视频文件；播放器读取该本地目录即可直接播放。
-func SaveLocal(cacheKey string, season int, baseURL string) (LocalSaveResult, error) {
-	key := strings.TrimSpace(cacheKey)
-	it, err := medialib.Get(key)
-	if err != nil {
-		return LocalSaveResult{}, err
-	}
-	preview, err := LocalTarget(it, season)
-	if err != nil {
-		return LocalSaveResult{}, err
-	}
-	if !preview.Mapped {
-		return LocalSaveResult{}, fmt.Errorf("%s", preview.Reason)
-	}
-	entries, err := BuildPlan(key, season, baseURL)
-	if err != nil {
-		return LocalSaveResult{}, err
-	}
-	if len(entries) == 0 {
-		return LocalSaveResult{}, fmt.Errorf("该目录下没有可生成 .strm 的媒体文件")
-	}
-	if err := os.MkdirAll(preview.LocalPath, 0o755); err != nil {
-		return LocalSaveResult{}, fmt.Errorf("创建本地目录失败: %w", err)
-	}
-
-	written := make([]string, 0, len(entries))
-	writtenNames := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		name := e.StrmName
-		if name == "" || name == "." || name == ".." || path.Base(name) != name || strings.ContainsAny(name, "/\\\x00\r\n") {
-			continue
-		}
-		dest, err := SafeJoinLocal(preview.LocalPath, name)
-		if err != nil {
-			continue
-		}
-		if err := writeFileAtomic(dest, []byte(e.URL+"\n")); err != nil {
-			return LocalSaveResult{}, fmt.Errorf("写入 %s 失败: %w", name, err)
-		}
-		written = append(written, dest)
-		writtenNames[name] = true
-	}
-	if len(written) == 0 {
-		return LocalSaveResult{}, fmt.Errorf("没有成功写入的 .strm 文件，请检查文件名是否合法")
-	}
-	// 清理同一作品目录内由 PanShelve 生成、但网盘中已不存在的旧 .strm，避免播放器读到失效条目
-	removeStaleLocalStrm(preview.LocalPath, writtenNames)
-
-	return LocalSaveResult{
-		LocalPath: preview.LocalPath,
-		CloudPath: preview.CloudPath,
-		LocalRoot: preview.LocalRoot,
-		Files:     written,
-		Count:     len(written),
-	}, nil
-}
-
 // SafeJoinLocal 将相对路径安全拼接到本地根目录内，拒绝任何形式的上跳与绝对路径覆盖。
 func SafeJoinLocal(root, rel string) (string, error) {
 	cleanRoot := filepath.Clean(root)
@@ -213,21 +145,4 @@ func writeFileAtomic(dest string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmpName, dest)
-}
-
-func removeStaleLocalStrm(dir string, keep map[string]bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() || keep[e.Name()] || !strings.EqualFold(path.Ext(e.Name()), ".strm") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		// 仅删除由 PanShelve 生成的 strm（含签名播放地址），不触碰用户自己的文件
-		if err == nil && strings.Contains(string(data), "/api/strm/play?") {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
 }
