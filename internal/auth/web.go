@@ -108,8 +108,8 @@ func Login(username, password string) (string, User, error) {
 }
 
 func ChangePassword(userID int64, oldPass, newPass string) error {
-	if len(newPass) < 6 {
-		return errors.New("新密码至少 6 位")
+	if len(newPass) < 8 {
+		return errors.New("新密码至少 8 位")
 	}
 	var hash string
 	if err := db.DB.QueryRow("SELECT password_hash FROM users WHERE id = ?", userID).Scan(&hash); err != nil {

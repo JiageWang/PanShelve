@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Lock, ShieldCheck, User } from 'lucide-react';
+import { Lock, User } from 'lucide-react';
 import { post, setToken } from '../lib/api';
+import { Notice } from '../lib/ui';
 
 export default function Login({ onSuccess }: { onSuccess: (mustChange?: boolean) => void }) {
   const [username, setUsername] = useState('admin');
@@ -25,8 +26,8 @@ export default function Login({ onSuccess }: { onSuccess: (mustChange?: boolean)
       <div className="enter-1 w-full max-w-[380px]">
         <div className="mb-8 flex flex-col items-center text-center">
           <img src="./panshelve-icon.png" alt="PanShelve" className="h-14 w-14 rounded-[10px] object-contain shadow-[var(--shadow-1)]" />
-          <h1 className="font-display mt-5 text-[28px] font-extrabold tracking-[-0.03em]">PanShelve</h1>
-          <p className="mt-1 text-[14px] text-[var(--text-muted)]">把散落的网盘资源，收进一座井井有条的影音架</p>
+          <h1 className="font-display mt-5 text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">PanShelve</h1>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">把散落的网盘资源，收进一座井井有条的影音架</p>
         </div>
 
         <form onSubmit={submit} className="panel enter-2 space-y-4 p-6">
@@ -44,14 +45,10 @@ export default function Login({ onSuccess }: { onSuccess: (mustChange?: boolean)
               <input id="login-pass" className="input pl-10" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required autoFocus />
             </div>
           </div>
-          {error && <div role="alert" className="notice notice-err">{error}</div>}
+          {error && <Notice kind="err" message={error} />}
           <button type="submit" disabled={loading} className="btn-primary h-11 w-full">
             {loading ? '登录中…' : '登录控制台'}
           </button>
-          <div className="flex items-start gap-2 border-t border-[var(--border)] pt-4 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>首次部署初始密码见 data/.init_admin_password（或 INIT_ADMIN_PASSWORD 环境变量）</span>
-          </div>
         </form>
       </div>
     </div>
@@ -83,8 +80,8 @@ export function ForceChangePassword({ onDone }: { onDone: () => void }) {
     <div className="grid min-h-screen place-items-center p-6">
       <form onSubmit={submit} className="panel enter-1 w-full max-w-[380px] space-y-4 p-6">
         <div>
-          <h1 className="text-[20px] font-semibold text-[var(--ink)]">首次登录 · 请修改管理员密码</h1>
-          <p className="mt-1 text-[12px] text-[var(--text-muted)]">修改密码前暂不能访问其他功能</p>
+          <h1 className="text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">首次登录 · 请修改管理员密码</h1>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">修改密码前暂不能访问其他功能</p>
         </div>
         <div>
           <label className="label" htmlFor="fc-old">当前密码</label>
@@ -98,7 +95,7 @@ export function ForceChangePassword({ onDone }: { onDone: () => void }) {
           <label className="label" htmlFor="fc-confirm">确认新密码</label>
           <input id="fc-confirm" className="input" type="password" value={confirm} onChange={e => setConfirm(e.target.value)} autoComplete="new-password" required />
         </div>
-        {error && <div role="alert" className="notice notice-err">{error}</div>}
+        {error && <Notice kind="err" message={error} />}
         <button type="submit" disabled={loading} className="btn-primary h-11 w-full">
           {loading ? '保存中…' : '设置新密码并进入'}
         </button>

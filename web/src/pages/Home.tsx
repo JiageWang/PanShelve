@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, ChevronRight, Cloud, Film, FolderOpen, ListChecks,
-  Radio, Tv, Zap,
+  AlertCircle, ArrowRight, CheckCircle2, ChevronRight, Cloud, Film, FolderOpen, ListChecks,
+  Radio, Search, Tv, Zap,
 } from 'lucide-react';
 import { get } from '../lib/api';
+import { Empty, levelMeta, PageHeader } from '../lib/ui';
 
 type MediaItem = {
   cacheKey: string;
@@ -76,23 +77,16 @@ export default function HomePage() {
   return (
     <div className="enter-1 mx-auto w-full max-w-[1280px] px-4 pb-12 pt-7 sm:px-6">
       {/* 问候与快捷入口 */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">
-            {greeting()}，管理员
-          </h1>
-          <div className="mt-2.5 flex items-center gap-1">
-            {([['all', '全部'], ['movie', '电影'], ['tv', '剧集']] as const).map(([k, label]) => (
-              <button key={k} type="button" onClick={() => setCategory(k)}
-                className={`rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition ${category === k
-                  ? 'bg-[var(--ink)] text-white'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'}`}>
-                {label}
-              </button>
-            ))}
-          </div>
+      <PageHeader title={`${greeting()}，管理员`} subtitle={
+        <div className="segment !mt-2">
+          {([['all', '全部'], ['movie', '电影'], ['tv', '剧集']] as const).map(([k, label]) => (
+            <button key={k} type="button" data-active={category === k} aria-pressed={category === k} onClick={() => setCategory(k)}
+              className="segment-item">
+              {label}
+            </button>
+          ))}
         </div>
-      </div>
+      } />
 
       {/* Bento 概览：左大图跨两行 + 右侧统计卡 */}
       <div className="enter-2 mt-5 grid gap-3 sm:grid-cols-3">
@@ -104,14 +98,14 @@ export default function HomePage() {
               className="absolute inset-0 h-full w-full object-cover opacity-95 transition duration-300 group-hover:scale-[1.03]" />
           ) : null}
           <div className="absolute inset-0 bg-gradient-to-t from-[var(--ink)]/80 via-[var(--ink)]/20 to-[var(--ink)]/10" />
-          <span className="absolute left-3 top-3 rounded-[6px] bg-[var(--ink)]/55 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+          <span className="absolute left-3 top-3 rounded-[6px] bg-[var(--ink)]/55 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
             媒体库精选
           </span>
           <div className="relative z-10">
-            <div className="text-[20px] font-bold leading-tight tracking-[-0.03em] text-white drop-shadow">
+            <div className="text-[20px] font-bold leading-tight tracking-[-0.035em] text-white drop-shadow">
               {hero?.title || '开始你的影音架'}
             </div>
-            <div className="mt-1 text-[11px] text-white/80">
+            <div className="mt-1 text-xs text-white/80">
               {hero ? `${hero.year || ''} · ${hero.resolution || '高清'} · ${hero.rating ? hero.rating + ' 分' : '已收录'}` : '添加订阅频道或网盘后自动归位'}
             </div>
           </div>
@@ -139,8 +133,8 @@ export default function HomePage() {
         <Card title="订阅频道" icon={Radio} to="/channels" className="sm:col-start-2 sm:row-start-2">
           <div className="flex items-end justify-between">
             <div>
-              <div className="text-[26px] font-bold leading-none tracking-[-0.04em] text-[var(--ink)]">{channelOn}</div>
-              <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">启用 / 共 {channels.length} 个</div>
+              <div className="text-[26px] font-bold leading-none tracking-[-0.035em] text-[var(--ink)]">{channelOn}</div>
+              <div className="mt-1.5 text-xs text-[var(--text-muted)]">启用 / 共 {channels.length} 个</div>
             </div>
             <Zap className="h-4 w-4 text-[var(--text-muted)]" />
           </div>
@@ -150,14 +144,18 @@ export default function HomePage() {
         <Card title="网盘账号" icon={Cloud} to="/drives" className="sm:col-start-3 sm:row-start-2">
           <div className="flex items-end justify-between">
             <div>
-              <div className="text-[26px] font-bold leading-none tracking-[-0.04em] text-[var(--ink)]">{driveOk}</div>
-              <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">有效 / 共 {drives.length} 个</div>
+              <div className="text-[26px] font-bold leading-none tracking-[-0.035em] text-[var(--ink)]">{driveOk}</div>
+              <div className="mt-1.5 text-xs text-[var(--text-muted)]">共 {drives.length} 个账号</div>
             </div>
-            <div className="flex gap-1">
-              {drives.slice(0, 4).map(d => (
-                <span key={d.id} title={`${d.name} · ${d.status || '未检测'}`}
-                  className={`h-2 w-2 rounded-full ${d.status === 'ok' ? 'bg-[var(--success)]' : 'bg-[var(--accent)]'}`} />
-              ))}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--success)]">
+                <CheckCircle2 className="h-3.5 w-3.5" /> {driveOk} 有效
+              </span>
+              {drives.length > driveOk && (
+                <span className="inline-flex items-center gap-1 font-medium text-[var(--danger)]">
+                  <AlertCircle className="h-3.5 w-3.5" /> {drives.length - driveOk} 异常
+                </span>
+              )}
             </div>
           </div>
         </Card>
@@ -172,21 +170,25 @@ export default function HomePage() {
             <div className="relative aspect-[16/10] overflow-hidden bg-[var(--surface-hover)]">
               <Poster cacheKey={item.cacheKey} title={item.title}
                 className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]" />
-              <div className="absolute left-2 top-2 rounded-[6px] bg-[var(--ink)]/55 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+              <div className="absolute left-2 top-2 rounded-[6px] bg-[var(--ink)]/55 px-1.5 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
                 {item.category === 'tv' ? '剧集' : '电影'}
               </div>
             </div>
             <div className="p-2.5">
-              <div className="truncate text-[12px] font-semibold text-[var(--ink)]">{item.title}</div>
-              <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+              <div className="truncate text-xs font-semibold text-[var(--ink)]">{item.title}</div>
+              <div className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
                 {[item.year, item.resolution, item.rating ? `${item.rating} 分` : ''].filter(Boolean).join(' · ') || '已入库'}
               </div>
             </div>
           </button>
         ))}
         {filtered.length === 0 && (
-          <div className="panel col-span-full grid h-36 place-items-center text-xs text-[var(--text-muted)]">
-            暂无媒体作品
+          <div className="col-span-full">
+            <Empty text="暂无媒体作品" action={
+              <button type="button" className="btn-primary h-8 py-0 text-xs" onClick={() => navigate('/search')}>
+                <Search className="h-3.5 w-3.5" /> 去搜索资源
+              </button>
+            } />
           </div>
         )}
       </div>
@@ -195,14 +197,16 @@ export default function HomePage() {
       <Section title="最近活动" to="/logs" />
       <div className="panel divide-y divide-[var(--border)]">
         {recentLogs.length === 0 ? (
-          <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">暂无运行日志</div>
+          <div className="p-3"><Empty text="暂无运行日志" /></div>
         ) : recentLogs.map(l => (
           <div key={l.id} className="flex items-center gap-3 px-4 py-2.5 text-xs">
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${l.level === 'error' ? 'bg-[var(--danger)]' : l.level === 'warn' ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'}`} />
-            <span className="w-16 shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+            <span className={`chip shrink-0 border ${levelMeta(String(l.level || '')).cls}`}>
+              {levelMeta(String(l.level || '')).label}
+            </span>
+            <span className="w-16 shrink-0 font-mono text-xs text-[var(--text-muted)]">
               {String(l.createdAt || '').replace('T', ' ').slice(11, 16) || '—'}
             </span>
-            <span className="shrink-0 text-[11px] font-medium text-[var(--text-secondary)]">[{l.module}]</span>
+            <span className="shrink-0 text-xs font-medium text-[var(--text-secondary)]">[{l.module}]</span>
             <span className="min-w-0 flex-1 truncate text-[var(--ink)]">{l.message}</span>
           </div>
         ))}
@@ -210,7 +214,7 @@ export default function HomePage() {
           <button key={j.id} type="button" onClick={() => navigate('/jobs')}
             className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-xs transition hover:bg-[var(--surface-hover)]">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
-            <span className="shrink-0 text-[11px] font-medium text-[var(--danger)]">待处理</span>
+            <span className="shrink-0 text-xs font-medium text-[var(--danger)]">待处理</span>
             <span className="min-w-0 flex-1 truncate text-[var(--ink)]">任务 #{j.id} {j.error || '执行失败，请前往任务队列重试'}</span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
           </button>
@@ -241,7 +245,7 @@ function Card({ title, icon: Icon, to, children, className = '' }: {
   return (
     <button type="button" onClick={() => navigate(to)} aria-label={`查看${title}`}
       className={`panel flex flex-col justify-between p-3.5 text-left transition duration-150 hover:border-[var(--border-strong)] ${className}`}>
-      <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
         <Icon className="h-3.5 w-3.5" strokeWidth={1.8} /> {title}
       </span>
       <div className="mt-3">{children}</div>
@@ -252,8 +256,8 @@ function Card({ title, icon: Icon, to, children, className = '' }: {
 function Stat({ num, label, alert = false }: { num: number; label: string; alert?: boolean }) {
   return (
     <div className="px-2 py-1 text-center">
-      <div className={`text-[20px] font-bold leading-none tracking-[-0.04em] ${alert ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>{num}</div>
-      <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">{label}</div>
+      <div className={`text-[20px] font-bold leading-none tracking-[-0.035em] ${alert ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>{num}</div>
+      <div className="mt-1.5 text-xs text-[var(--text-muted)]">{label}</div>
     </div>
   );
 }
@@ -264,8 +268,8 @@ function Section({ title, desc, to, icon }: { title: string; desc?: string; to: 
   return (
     <div className="mt-7 mb-3 flex items-end justify-between gap-3">
       <div>
-        <h2 className="text-[14px] font-bold tracking-[-0.02em] text-[var(--ink)]">{title}</h2>
-        {desc && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{desc}</p>}
+        <h2 className="text-sm font-semibold tracking-[-0.02em] text-[var(--ink)]">{title}</h2>
+        {desc && <p className="mt-0.5 text-xs text-[var(--text-muted)]">{desc}</p>}
       </div>
       <button type="button" onClick={() => navigate(to)} className="link-more shrink-0">
         查看全部 <Icon className="h-3 w-3" />

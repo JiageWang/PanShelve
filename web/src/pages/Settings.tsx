@@ -1,8 +1,9 @@
 import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import {
-  AlertCircle, Check, Download, Globe, Lock, RefreshCw, RotateCcw, Server,
+  AlertCircle, Check, Download, Globe, Lock, RefreshCw, RotateCcw,
 } from 'lucide-react';
 import { get, post, put, setToken } from '../lib/api';
+import { Notice, PageHeader } from '../lib/ui';
 
 
 const PRESET_LABELS: Record<string, string> = {
@@ -34,6 +35,9 @@ export default function SettingsPage({ onToast }: {
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [oldPass, setOldPass] = useState('');
   const [newPass, setNewPass] = useState('');
+  const [passErr, setPassErr] = useState('');
+  const [passBusy, setPassBusy] = useState(false);
+  const [numErr, setNumErr] = useState('');
   const [testing, setTesting] = useState(false);
   const [proxyMsg, setProxyMsg] = useState('');
   const [syncStatus, setSyncStatus] = useState<any>(null);
@@ -151,6 +155,8 @@ export default function SettingsPage({ onToast }: {
 
   const changePass = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (newPass.length < 8) { setPassErr('新密码至少 8 位'); return; }
+    setPassErr(''); setPassBusy(true);
     try {
       await post('/api/auth/password', { oldPassword: oldPass, newPassword: newPass });
       setOldPass(''); setNewPass('');
@@ -159,6 +165,19 @@ export default function SettingsPage({ onToast }: {
       notice('密码已修改，请重新登录');
       setTimeout(() => window.dispatchEvent(new Event('panshelve:logout')), 800);
     } catch (err: any) { notice(err.message || '修改失败', false); }
+    finally { setPassBusy(false); }
+  };
+
+  // 数值输入非法时保留原值，避免清空输入触发 0 值自动保存
+  const updNumber = (path: string, raw: string, min: number, max: number) => {
+    if (raw.trim() === '') { setNumErr('数值不能为空，已保留原值'); return; }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < min || n > max) {
+      setNumErr(`请输入 ${min}–${max} 之间的整数`);
+      return;
+    }
+    setNumErr('');
+    upd(path, n);
   };
 
   const upd = (path: string, value: any) => {
@@ -188,13 +207,9 @@ export default function SettingsPage({ onToast }: {
   const resetPaths = () => setS((prev: any) => ({ ...prev, paths: { ...DEFAULT_PATHS } }));
 
   const header = (
-    <div className="flex flex-wrap items-end justify-between gap-3 pb-5">
-      <div>
-        <h1 className="text-[26px] font-bold tracking-[-0.035em] text-[var(--ink)]">系统设置</h1>
-        <p className="mt-1 text-[12px] text-[var(--text-muted)]">修改自动保存并即时生效</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <span className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium ${
+    <PageHeader title="系统设置" subtitle="修改自动保存并即时生效" className="pb-5" actions={
+      <>
+        <span role="status" aria-live="polite" aria-atomic="true" className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-xs font-medium ${
           saveState === 'error' ? 'bg-[var(--danger-bg)] text-[var(--danger)]'
             : saveState === 'saving' ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
               : 'bg-[var(--success-bg)] text-[var(--success)]'
@@ -206,8 +221,8 @@ export default function SettingsPage({ onToast }: {
         <button type="button" className="btn-ghost h-8 px-3 py-0 text-xs" onClick={exportConfig} disabled={!s}>
           <Download className="h-3.5 w-3.5" /> 导出配置
         </button>
-      </div>
-    </div>
+      </>
+    } />
   );
 
 
@@ -222,19 +237,18 @@ export default function SettingsPage({ onToast }: {
     <div className="enter-1 mx-auto w-full max-w-[1280px] px-4 pb-12 pt-7 sm:px-6">
       {header}
       <div className="space-y-5">
-      {msg.text && (
-        <div className={`notice ${msg.ok ? 'notice-ok' : 'notice-err'}`}>
-          {msg.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <Server className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
-          <span>{msg.text}</span>
-        </div>
-      )}
+      {msg.text && <Notice kind={msg.ok ? 'ok' : 'err'} message={msg.text} />}
 
         <Section title="管理员密码">
           <form onSubmit={changePass} className="flex flex-wrap items-end gap-3">
             <Field label="原密码"><input className="input w-56" type="password" placeholder="请输入当前密码" value={oldPass} onChange={e => setOldPass(e.target.value)} required /></Field>
-            <Field label="新密码"><input className="input w-56" type="password" placeholder="至少 6 位" value={newPass} onChange={e => setNewPass(e.target.value)} required /></Field>
-            <button type="submit" className="btn-primary"><Lock className="h-3.5 w-3.5" /> 修改密码</button>
+            <Field label="新密码"><input className="input w-56" type="password" placeholder="至少 8 位" minLength={8} aria-invalid={!!passErr} value={newPass} onChange={e => { setNewPass(e.target.value); setPassErr(''); }} required /></Field>
+            <button type="submit" className="btn-primary" disabled={passBusy}>
+              {passBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}
+              {passBusy ? '修改中...' : '修改密码'}
+            </button>
           </form>
+          {passErr && <Notice kind="err" message={passErr} className="mt-2" />}
         </Section>
 
           <Section title="元数据刮削">
@@ -262,17 +276,17 @@ export default function SettingsPage({ onToast }: {
               </div>
               <div className="space-y-3">
                 {NAMING_TYPES.map(t => (
-                  <div key={t.key} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
+                  <div key={t.key} className="surface-inset p-3.5">
                     <Field label={t.label}>
                       <input className="input font-mono tabular-nums text-xs" value={s.naming[t.key]} onChange={e => upd(`naming.${t.key}`, e.target.value)} />
                     </Field>
-                    <div className="mt-2 truncate text-[11px] text-[var(--text-muted)]">
+                    <div className="mt-2 truncate text-xs text-[var(--text-muted)]">
                       渲染预览：<span className="font-mono tabular-nums text-[var(--brand-soft)]">{previews[t.key] || `${(s.paths?.[t.rootKey] || t.defaultRoot).replace(/^\/+|\/+$/g, '')}/...`}</span>
                     </div>
                   </div>
                 ))}
               </div>
-              <div className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+              <div className="text-xs leading-relaxed text-[var(--text-muted)]">
                 支持变量：{' '}
                 <span className="font-mono tabular-nums text-[var(--text-secondary)]">
                   {(namingData?.variables || ['{title}', '{originalTitle}', '{year}', '{tmdbId}', '{resolution}', '{source}', '{codec}', '{audio}', '{hdr}', '{season:02d}', '{episode:02d}', '{episodeTitle}']).join(' ')}
@@ -289,16 +303,16 @@ export default function SettingsPage({ onToast }: {
                 const cloud = s.paths?.[m.cloudKey] ?? m.defaultCloud;
                 const local = s.paths?.[m.localKey] ?? m.defaultLocal;
                 return (
-                  <div key={m.key} className="min-w-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+                  <div key={m.key} className="min-w-0 surface-inset p-4">
                     <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-                      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-[var(--brand-pale)] text-[11px] text-[var(--brand-soft)]">{m.label}</span>
+                      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-[var(--brand-pale)] text-xs text-[var(--brand-soft)]">{m.label}</span>
                       目录映射
                     </div>
                     <Field label={`网盘${m.label}根目录`}>
                       <input className="input font-mono tabular-nums text-xs" placeholder={m.defaultCloud} value={cloud}
                         onChange={e => up(m.cloudKey, e.target.value)} />
                     </Field>
-                    <div className="my-2 flex items-center gap-2 text-[11px] text-[var(--brand)]">
+                    <div className="my-2 flex items-center gap-2 text-xs text-[var(--brand)]">
                       <span className="h-px flex-1 bg-[var(--border)]" /> ↓ <span className="h-px flex-1 bg-[var(--border)]" />
                     </div>
                     <Field label={`本地${m.label}根目录`}>
@@ -323,7 +337,7 @@ export default function SettingsPage({ onToast }: {
             启用 strm 播放网关与目录同步
           </label>
 
-          <div className={`mt-3 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
+          <fieldset disabled={s.strm?.enabled === false} className={`m-0 mt-3 min-w-0 border-0 p-0 transition-opacity ${s.strm?.enabled === false ? 'opacity-55' : ''}`}>
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="本地电影 strm 目录">
                 <input className="input font-mono tabular-nums text-xs" placeholder="/media/strm/movies"
@@ -345,10 +359,10 @@ export default function SettingsPage({ onToast }: {
                 {syncing ? '同步中...' : '立即同步'}
               </button>
             </div>
-          </div>
+          </fieldset>
 
           {syncStatus?.lastSyncAt && (
-            <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+            <p className="mt-2 text-xs text-[var(--text-muted)]">
               上次同步 {syncStatus.lastSyncAt}：新增 {syncStatus.lastResult?.added ?? 0} · 更新 {syncStatus.lastResult?.updated ?? 0} · 清理 {syncStatus.lastResult?.removed ?? 0}
               {syncStatus.lastResult?.errors?.length ? ` · ${syncStatus.lastResult.errors.length} 个错误` : ''}
             </p>
@@ -357,22 +371,23 @@ export default function SettingsPage({ onToast }: {
 
         <Section title="网络">
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="代理地址（http / socks5）"><input className="input w-80" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
+            <Field label="代理地址（http / socks5）"><input className="input w-full max-w-[320px]" placeholder="http://127.0.0.1:7890" value={s.proxy.url} onChange={e => upd('proxy.url', e.target.value)} /></Field>
             <label className="flex cursor-pointer items-center gap-2 pb-2.5 text-xs text-[var(--text-secondary)]"><input type="checkbox" checked={s.proxy.enabled} onChange={e => upd('proxy.enabled', e.target.checked)} /> 启用代理（仅搜索与刮削）</label>
             <button type="button" className="btn-ghost h-9 py-0 text-xs" onClick={testProxy} disabled={testing}>
               <Globe className="h-3.5 w-3.5" /> {testing ? '测试中...' : '测试 Telegram 连接'}
             </button>
           </div>
-          {proxyMsg && <div role="status" className="notice notice-info mt-3">{proxyMsg}</div>}
+          {proxyMsg && <Notice kind="info" message={proxyMsg} className="mt-3" />}
         </Section>
 
         <Section title="自动化">
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="频道扫描 Cron"><input className="input" value={s.scheduler.scanCron} onChange={e => upd('scheduler.scanCron', e.target.value)} /></Field>
             <Field label="自愈检查 Cron"><input className="input" value={s.scheduler.selfHealCron} onChange={e => upd('scheduler.selfHealCron', e.target.value)} /></Field>
-            <Field label="网盘转存并发"><input className="input" type="number" min={1} max={8} value={s.scheduler.maxConcurrentDownloads} onChange={e => upd('scheduler.maxConcurrentDownloads', Number(e.target.value))} /></Field>
-            <Field label="自动重选次数上限"><input className="input" type="number" min={0} max={20} value={s.scheduler.autoRetryLimit} onChange={e => upd('scheduler.autoRetryLimit', Number(e.target.value))} /></Field>
+            <Field label="网盘转存并发"><input className="input" type="number" min={1} max={8} aria-invalid={!!numErr} value={s.scheduler.maxConcurrentDownloads} onChange={e => updNumber('scheduler.maxConcurrentDownloads', e.target.value, 1, 8)} /></Field>
+            <Field label="自动重选次数上限"><input className="input" type="number" min={0} max={20} aria-invalid={!!numErr} value={s.scheduler.autoRetryLimit} onChange={e => updNumber('scheduler.autoRetryLimit', e.target.value, 0, 20)} /></Field>
           </div>
+          {numErr && <Notice kind="err" message={numErr} className="mt-2" />}
           <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]"><input type="checkbox" checked={s.scheduler.enabled} onChange={e => upd('scheduler.enabled', e.target.checked)} /> 启用定时任务</label>
         </Section>
       </div>
@@ -384,8 +399,8 @@ function Section({ title, desc, children }: { title: string; desc?: string; chil
   return (
     <section className="panel p-5">
       <div className="mb-4">
-        <h3 className="text-[14px] font-semibold text-[var(--ink)]">{title}</h3>
-        {desc && <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{desc}</p>}
+        <h3 className="text-sm font-semibold text-[var(--ink)]">{title}</h3>
+        {desc && <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">{desc}</p>}
       </div>
       {children}
     </section>
