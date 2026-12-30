@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type Job struct {
 	Progress       float64        `json:"progress"`
 	BytesDone      int64          `json:"bytesDone"`
 	BytesTotal     int64          `json:"bytesTotal"`
+	SpeedBPS       int64          `json:"speedBps"`
 	Error          *string        `json:"error"`
 	RetryCount     int            `json:"retryCount"`
 	Payload        map[string]any `json:"payload"`
@@ -36,7 +38,7 @@ type Job struct {
 	StageLabel     string         `json:"stageLabel"`
 }
 
-const jobCols = "id, type, resource_id, drive_account_id, status, stage, progress, bytes_done, bytes_total, error, retry_count, payload_json, target_path, created_at, updated_at, started_at, finished_at"
+const jobCols = "id, type, resource_id, drive_account_id, status, stage, progress, bytes_done, bytes_total, speed_bps, error, retry_count, payload_json, target_path, created_at, updated_at, started_at, finished_at"
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
@@ -44,7 +46,7 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var errMsg, target, started, finished sql.NullString
 	var payload string
 	err := row.Scan(&j.ID, &j.Type, &resID, &accID, &j.Status, &j.Stage, &j.Progress,
-		&j.BytesDone, &j.BytesTotal, &errMsg, &j.RetryCount, &payload, &target,
+		&j.BytesDone, &j.BytesTotal, &j.SpeedBPS, &errMsg, &j.RetryCount, &payload, &target,
 		&j.CreatedAt, &j.UpdatedAt, &started, &finished)
 	if err != nil {
 		return j, err
@@ -341,7 +343,7 @@ func ResumeJob(id int64) (Job, error) {
 		stage = StageTransferring
 		progress = progressForStage(StageTransferring)
 	}
-	_, err = db.DB.Exec(`UPDATE jobs SET status = 'queued', stage = ?, progress = ?,
+	_, err = db.DB.Exec(`UPDATE jobs SET status = 'queued', stage = ?, progress = ?, speed_bps = 0,
 		error = NULL, finished_at = NULL, payload_json = ?, updated_at = datetime('now') WHERE id = ?`,
 		stage, progress, db.ToJSON(payload), id)
 	if err != nil {
@@ -384,7 +386,7 @@ func PauseJob(id int64) (Job, error) {
 		msg = "任务已暂停，点击「恢复」从上次阶段继续"
 	}
 	// 条件更新：等待期间任务可能已完成或失败，不能把终态覆写成 interrupted。
-	res, err := db.DB.Exec(`UPDATE jobs SET status = 'interrupted', stage = ?, error = ?,
+	res, err := db.DB.Exec(`UPDATE jobs SET status = 'interrupted', stage = ?, speed_bps = 0, error = ?,
 		finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'running'`, stage, msg, id)
 	if err != nil {
 		return Job{}, err
@@ -415,7 +417,7 @@ func MarkStaleRunningInterrupted() int {
 	_ = rows.Close()
 	msg := "任务因服务重启或进程退出而中断，点击「恢复任务」从上次阶段继续"
 	for _, j := range stale {
-		_, _ = db.DB.Exec("UPDATE jobs SET status = 'interrupted', error = ?, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?", msg, j.ID)
+		_, _ = db.DB.Exec("UPDATE jobs SET status = 'interrupted', speed_bps = 0, error = ?, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?", msg, j.ID)
 		if updated, err := GetJob(j.ID); err == nil {
 			core.Bus.Publish("job", map[string]any{"action": "updated", "job": updated})
 		}
@@ -424,11 +426,21 @@ func MarkStaleRunningInterrupted() int {
 }
 
 func UpdateJob(id int64, status, stage string, progress float64, done, total int64, errMsg *string, targetPath *string) {
+	UpdateJobWithSpeed(id, status, stage, progress, done, total, 0, errMsg, targetPath)
+}
+
+// UpdateJobWithSpeed 在更新任务进度的同时写入实时下载速率（字节/秒），
+// 供任务管理展示「下载速度」，非下载任务或终态传 0 即可。
+func UpdateJobWithSpeed(id int64, status, stage string, progress float64, done, total, speedBPS int64,
+	errMsg *string, targetPath *string) {
+	if speedBPS < 0 {
+		speedBPS = 0
+	}
 	_, _ = db.DB.Exec(`UPDATE jobs SET status = ?, stage = ?, progress = ?, bytes_done = ?, bytes_total = ?,
-		error = ?, target_path = COALESCE(?, target_path), updated_at = datetime('now'),
+		speed_bps = ?, error = ?, target_path = COALESCE(?, target_path), updated_at = datetime('now'),
 		started_at = CASE WHEN started_at IS NULL THEN datetime('now') ELSE started_at END,
 		finished_at = CASE WHEN ? IN ('completed', 'failed') THEN datetime('now') ELSE NULL END
-		WHERE id = ?`, status, stage, progress, done, total, errMsg, targetPath, status, id)
+		WHERE id = ?`, status, stage, progress, done, total, speedBPS, errMsg, targetPath, status, id)
 	if j, err := GetJob(id); err == nil {
 		core.Bus.Publish("job", map[string]any{"action": "updated", "job": j})
 	}
@@ -640,7 +652,38 @@ func DedupeJobs() {
 	}
 }
 
+// MigrateLegacyLocalDownloadJobs 修正早期以 "download" 类型创建的本地下载任务。
+// 这类任务 payload 含 localRoot/key/files，但类型与转存任务相同，恢复时会被误当作
+// 网盘转存执行并因缺少 shareUrl 失败；仅迁移未完成任务，避免改动历史转存记录。
+func MigrateLegacyLocalDownloadJobs() int {
+	rows, err := db.DB.Query("SELECT id, payload_json FROM jobs WHERE type = ? AND status != ?", "download", "completed")
+	if err != nil {
+		return 0
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			continue
+		}
+		var p map[string]any
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		if payloadStr(p, "localRoot") != "" && payloadStr(p, "key") != "" && p["files"] != nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	for _, id := range ids {
+		_, _ = db.DB.Exec("UPDATE jobs SET type = ? WHERE id = ? AND type = ?", JobTypeLocalDownload, id, "download")
+	}
+	return len(ids)
+}
+
 func (q *JobQueue) ResumePending() {
+	MigrateLegacyLocalDownloadJobs()
 	DedupeJobs()
 	MarkStaleRunningInterrupted()
 	jobs, err := ListJobs("queued", 100)

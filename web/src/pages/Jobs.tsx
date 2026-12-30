@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { del, formatBytes, get, post } from '../lib/api';
-import { ConfirmDialog, Empty, stageLabel, StatusBadge } from '../lib/ui';
+import { ConfirmDialog, Empty, stageLabel } from '../lib/ui';
 
 const ACTIVE = ['queued', 'running', 'interrupted'];
 
@@ -17,6 +17,9 @@ function jobTitle(j: any): string {
 function jobMeta(j: any): string {
   const pct = Math.round((j.progress || 0) * 100);
   const parts = [`${pct}%`];
+  if (isDownload(j) && j.status === 'running' && j.speedBps > 0) {
+    parts.push(`${formatBytes(j.speedBps)}/s`);
+  }
   if (j.bytesTotal > 0) parts.push(`${formatBytes(j.bytesDone)} / ${formatBytes(j.bytesTotal)}`);
   const path = j.targetPath || j.payload?.localPath;
   if (path) parts.push(path);
@@ -25,6 +28,30 @@ function jobMeta(j: any): string {
 
 function isActive(j: any): boolean {
   return ACTIVE.includes(j.status);
+}
+
+// 暂停/已中断任务不再显示暂停按钮，只有排队中与运行中可暂停
+function canPause(j: any): boolean {
+  return j.status === 'queued' || j.status === 'running';
+}
+
+// 统一为单个状态标签：运行中展示当前阶段，其余状态展示语义文案
+function jobStatus(j: any): { label: string; className: string } {
+  switch (j.status) {
+    case 'queued':
+      return { label: '排队中', className: 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]' };
+    case 'running':
+      return {
+        label: isDownload(j) ? '下载中' : (j.stageLabel || stageLabel(j.stage)),
+        className: 'border-[var(--info)]/20 bg-[var(--info-bg)] text-[var(--info)]',
+      };
+    case 'interrupted':
+      return { label: '已暂停', className: 'border-[var(--warning)]/20 bg-[var(--warning-bg)] text-[var(--warning)]' };
+    case 'failed':
+      return { label: '失败', className: 'border-[var(--danger)]/20 bg-[var(--danger-bg)] text-[var(--danger)]' };
+    default:
+      return { label: '已完成', className: 'border-[var(--success)]/20 bg-[var(--success-bg)] text-[var(--success)]' };
+  }
 }
 
 export default function JobsPage({ tick }: { tick: number }) {
@@ -82,6 +109,7 @@ export default function JobsPage({ tick }: { tick: number }) {
               const active = isActive(j);
               const failed = j.status === 'failed';
               const download = isDownload(j);
+              const status = jobStatus(j);
               return (
                 <div key={j.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-3 transition hover:border-[var(--border)] hover:bg-[var(--surface)]">
                   <div className="flex flex-wrap items-center gap-2">
@@ -91,10 +119,9 @@ export default function JobsPage({ tick }: { tick: number }) {
                       {download ? '下载到本地' : '转存归位'}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-[14px] font-semibold" title={jobTitle(j)}>{jobTitle(j)}</span>
-                    {active && j.stage && <span className="chip shrink-0 border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]">{j.stageLabel || stageLabel(j.stage)}</span>}
-                    <StatusBadge status={j.status} />
+                    <span className={`chip shrink-0 border ${status.className}`}>{status.label}</span>
                     <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                      {active && (
+                      {canPause(j) && (
                         <button className="btn-ghost h-8 px-2.5 py-0 text-xs"
                           title={download ? '暂停下载，已下载部分会保留，之后可继续下载' : '暂停任务，保留检查点，之后可恢复'}
                           onClick={() => post(`/api/jobs/${j.id}/pause`)
@@ -113,7 +140,7 @@ export default function JobsPage({ tick }: { tick: number }) {
                           <RefreshCw className="h-3.5 w-3.5" /> 重试
                         </button>
                       )}
-                      {(j.status === 'interrupted' || failed) && (j.resumable || download) && (
+                      {(j.status === 'interrupted' || (failed && (j.resumable || download))) && (
                         <button className="btn-ghost h-8 px-2.5 py-0 text-xs"
                           title={download ? '从已下载的字节继续，不重复下载已完成的文件' : '从上次中断的阶段继续执行'}
                           onClick={() => post(`/api/jobs/${j.id}/resume`)
@@ -129,11 +156,11 @@ export default function JobsPage({ tick }: { tick: number }) {
                     </div>
                   </div>
                   <div className="mt-2.5 flex items-center gap-3">
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                    <div className="h-1 w-[36%] shrink-0 overflow-hidden rounded-full bg-[var(--border-subtle)]">
                       <div className="h-full rounded-full bg-[var(--ink)] transition-all duration-300"
                         style={{ width: `${Math.max(active ? 3 : 0, Math.round((j.progress || 0) * 100))}%` }} />
                     </div>
-                    <span className="max-w-[55%] truncate font-mono tabular-nums text-[11px] text-[var(--text-muted)]" title={jobMeta(j)}>{jobMeta(j)}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono tabular-nums text-[11px] text-[var(--text-muted)]" title={jobMeta(j)}>{jobMeta(j)}</span>
                   </div>
                   {failed && j.error && (
                     <div className="mt-1.5 truncate text-[11px] text-[var(--danger)]" title={j.error}>{j.error}</div>

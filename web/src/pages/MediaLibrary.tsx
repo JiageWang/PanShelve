@@ -636,8 +636,8 @@ function SaveLocalButton({ cacheKey, season = 0, compact = false }: {
   const disabled = busy || !preview?.mapped;
 
   return (
-    <div className="flex max-w-full flex-col items-start gap-1">
-      <button type="button" disabled={disabled} onClick={save} title={hint} aria-describedby={!compact && preview && !preview.mapped ? hintId : undefined}
+    <div className="flex max-w-full flex-col items-start gap-1" onClick={e => e.stopPropagation()}>
+      <button type="button" disabled={disabled} onClick={e => { e.stopPropagation(); void save(); }} title={hint} aria-describedby={!compact && preview && !preview.mapped ? hintId : undefined}
         className={compact ? 'btn-ghost py-1 text-xs' : 'btn-primary py-2 text-xs'}>
         <FolderDown className="h-3.5 w-3.5" />
         {busy ? '创建任务...' : '保存到本地'}

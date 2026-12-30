@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"panshelve/internal/config"
 )
@@ -115,6 +116,74 @@ func TestStreamRangePartsRejectsMismatch(t *testing.T) {
 	err := StreamRangeParts(context.Background(), srv.Client(), srv.URL, nil, 20, 99, 32, 3, func([]byte) error { return nil })
 	if err == nil {
 		t.Fatal("上游返回错误区间时应报错")
+	}
+}
+
+func TestStreamRangePartsWithProgressReportsBeforeOrderedWrite(t *testing.T) {
+	data := bytes.Repeat([]byte("a"), 512)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.SplitN(strings.TrimPrefix(r.Header.Get("Range"), "bytes="), "-", 2)
+		from, _ := strconv.Atoi(parts[0])
+		to, _ := strconv.Atoi(parts[1])
+		// 让首个分片明显慢于后续分片，验证进度不依赖按序落盘
+		if from == 0 {
+			time.Sleep(400 * time.Millisecond)
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to, len(data)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data[from : to+1])
+	}))
+	defer srv.Close()
+
+	var received atomic.Int64
+	var beforeFirstWrite int64
+	first := true
+	var out bytes.Buffer
+	err := StreamRangePartsWithProgress(context.Background(), srv.Client(), srv.URL, nil, 0, int64(len(data)-1), 128, 4,
+		func(b []byte) error {
+			if first {
+				beforeFirstWrite = received.Load()
+				first = false
+			}
+			_, err := out.Write(b)
+			return err
+		}, func(n int64) { received.Add(n) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), data) {
+		t.Fatal("按序输出应与源数据一致")
+	}
+	if beforeFirstWrite <= 0 {
+		t.Fatalf("首分片落盘前就应上报已接收字节，实际 %d", beforeFirstWrite)
+	}
+	if received.Load() != int64(len(data)) {
+		t.Fatalf("累计上报字节应为 %d，实际 %d", len(data), received.Load())
+	}
+}
+
+func TestReadRangeWithProgressRetriesTransientError(t *testing.T) {
+	data := []byte("0123456789abcdef")
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			http.Error(w, "temporary", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Range", "bytes 0-15/16")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+
+	var received atomic.Int64
+	got, err := readRangeWithProgress(context.Background(), srv.Client(), srv.URL, nil, 0, 15,
+		func(n int64) { received.Add(n) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) || received.Load() != int64(len(data)) || attempts.Load() != 2 {
+		t.Fatalf("重试后应成功读取：got=%q received=%d attempts=%d", got, received.Load(), attempts.Load())
 	}
 }
 

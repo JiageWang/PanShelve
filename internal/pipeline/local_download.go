@@ -260,14 +260,35 @@ func executeDownloadJob(j Job) error {
 		}
 	}()
 
-	report := func(done int64, ratio float64) {
+	type progressSample struct {
+		at    time.Time
+		bytes int64
+	}
+	var samples []progressSample
+	// report 使用最近约 12 秒的滑动窗口计算实时下载速率，避免瞬时抖动或跳过已完成文件导致速度虚高。
+	report := func(done int64, ratio float64, resetSpeed bool) {
 		if ctx.Err() != nil || Q.IsCancelled(j.ID) {
 			return
 		}
 		if ratio > 0.99 {
 			ratio = 0.99
 		}
-		UpdateJob(j.ID, "running", StageDownloading, ratio, done, total, nil, stringPtr(root))
+		now := time.Now()
+		if resetSpeed {
+			samples = nil
+		}
+		samples = append(samples, progressSample{at: now, bytes: done})
+		for len(samples) > 2 && now.Sub(samples[0].at) > 12*time.Second {
+			samples = samples[1:]
+		}
+		var speed int64
+		if len(samples) >= 2 {
+			first := samples[0]
+			if dt := now.Sub(first.at).Seconds(); dt >= 0.4 {
+				speed = int64(float64(done-first.bytes) / dt)
+			}
+		}
+		UpdateJobWithSpeed(j.ID, "running", StageDownloading, ratio, done, total, speed, nil, stringPtr(root))
 	}
 	completed := int64(0)
 	for _, f := range files {
@@ -285,11 +306,16 @@ func executeDownloadJob(j Job) error {
 				if total > 0 {
 					ratio = float64(completed) / float64(total)
 				}
-				report(completed, ratio)
+				report(completed, ratio, true)
 				continue
 			}
 		}
-		report(completed, downloadRatio(completed, total))
+		// 断点续传时文件可能已有部分字节，速度窗口应从该基线起算，避免恢复瞬间虚高
+		var existing int64
+		if st, serr := os.Stat(dest); serr == nil {
+			existing = st.Size()
+		}
+		report(completed+existing, downloadRatio(completed+existing, total), true)
 		link, err := adapter.GetDownloadUrl(f.FileID, acc.Credentials, nil)
 		if err != nil {
 			return fmt.Errorf("获取 %s 的下载直链失败：%w", f.Name, err)
@@ -303,7 +329,7 @@ func executeDownloadJob(j Job) error {
 			Headers:      link.Headers,
 			ExpectedSize: f.Size,
 			OnProgress: func(done, _ int64) {
-				report(completed+done, downloadRatio(completed+done, total))
+				report(completed+done, downloadRatio(completed+done, total), false)
 			},
 		})
 		if err != nil {
@@ -317,12 +343,12 @@ func executeDownloadJob(j Job) error {
 		} else if st, err := os.Stat(dest); err == nil {
 			completed += st.Size()
 		}
-		report(completed, downloadRatio(completed, total))
+		report(completed, downloadRatio(completed, total), true)
 	}
 	if err := checkCancelled(j.ID); err != nil {
 		return err
 	}
-	UpdateJob(j.ID, "completed", StageCompleted, 1, total, total, nil, stringPtr(root))
+	UpdateJobWithSpeed(j.ID, "completed", StageCompleted, 1, total, total, 0, nil, stringPtr(root))
 	core.LogInfo("Pipeline", "网盘文件已下载到本地", map[string]any{
 		"jobId": j.ID, "localPath": root, "files": len(files), "bytes": total,
 	})

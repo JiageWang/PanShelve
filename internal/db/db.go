@@ -375,6 +375,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   progress REAL NOT NULL DEFAULT 0,
   bytes_done INTEGER NOT NULL DEFAULT 0,
   bytes_total INTEGER NOT NULL DEFAULT 0,
+  speed_bps INTEGER NOT NULL DEFAULT 0,
   error TEXT,
   retry_count INTEGER NOT NULL DEFAULT 0,
   payload_json TEXT NOT NULL DEFAULT '{}',
@@ -490,6 +491,10 @@ func Init() error {
 	if _, err = DB.Exec(`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column") {
 		return fmt.Errorf("migrate users.must_change_password: %w", err)
+	}
+	if _, err = DB.Exec(`ALTER TABLE jobs ADD COLUMN speed_bps INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("migrate jobs.speed_bps: %w", err)
 	}
 	// 同链接只保留评分最高、体积最大的一条，再建立条件唯一索引以彻底杜绝重复入库
 	if _, err = DB.Exec(`DELETE FROM resources WHERE link_key <> '' AND id NOT IN (

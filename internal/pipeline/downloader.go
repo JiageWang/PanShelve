@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"panshelve/internal/core"
@@ -16,8 +17,9 @@ import (
 
 var (
 	// 网盘 CDN 单连接普遍限速，大文件按 Range 并发拉取并顺序写盘。
+	// 分片调小到 8MB，使首个分片更快落盘并让进度条及时更新。
 	parallelDownloadMinBytes = int64(64 << 20)
-	parallelDownloadChunk    = int64(16 << 20)
+	parallelDownloadChunk    = int64(8 << 20)
 	parallelDownloadWorkers  = 4
 )
 
@@ -167,7 +169,8 @@ func probeDownloadRange(ctx context.Context, client *http.Client, opts DownloadO
 	return total, true
 }
 
-// downloadParallel 并发拉取多个 Range 分片并按序落盘，保证中途取消时本地文件仍是连续前缀，可断点续传。
+// downloadParallel 有界预取并发分片并按序落盘：慢分片不阻塞其它分片下载，
+// 而本地文件始终是连续前缀，进程中断后可直接从文件大小断点续传。
 func downloadParallel(ctx context.Context, client *http.Client, opts DownloadOptions, dest string, existing, total int64) error {
 	if free := freeDiskSpace(filepath.Dir(dest)); free > 0 && total > free {
 		return fmt.Errorf("磁盘空间不足：本文件需 %.2f GiB，下载目录仅剩 %.2f GiB；请清理下载缓存或在「系统设置」中改用空间充足的媒体库路径",
@@ -184,28 +187,53 @@ func downloadParallel(ctx context.Context, client *http.Client, opts DownloadOpt
 		return err
 	}
 	defer f.Close()
-	done := existing
-	lastReport := time.Time{}
-	err = core.StreamRangeParts(ctx, client, opts.URL, opts.Headers, existing, total-1,
+
+	var done atomic.Int64
+	done.Store(existing)
+	var inFlight atomic.Int64
+	var lastReport atomic.Int64
+	lastReport.Store(time.Now().UnixNano())
+	report := func() {
+		if opts.OnProgress == nil {
+			return
+		}
+		now := time.Now().UnixNano()
+		last := lastReport.Load()
+		if now-last <= int64(400*time.Millisecond) {
+			return
+		}
+		if !lastReport.CompareAndSwap(last, now) {
+			return
+		}
+		// 进度包含已落盘字节与已接收但等待按序落盘的分片字节，避免慢分片导致进度停在 0%。
+		p := done.Load() + inFlight.Load()
+		if p > total {
+			p = total
+		}
+		opts.OnProgress(p, total)
+	}
+	err = core.StreamRangePartsWithProgress(ctx, client, opts.URL, opts.Headers, existing, total-1,
 		parallelDownloadChunk, parallelDownloadWorkers, func(b []byte) error {
 			if _, err := f.Write(b); err != nil {
 				return err
 			}
-			done += int64(len(b))
-			if opts.OnProgress != nil && time.Since(lastReport) > 400*time.Millisecond {
-				opts.OnProgress(done, total)
-				lastReport = time.Now()
-			}
+			done.Add(int64(len(b)))
+			inFlight.Add(-int64(len(b)))
+			report()
 			return nil
+		}, func(n int64) {
+			inFlight.Add(n)
+			report()
 		})
 	if err != nil {
 		return err
 	}
-	if opts.ExpectedSize > 0 && done != opts.ExpectedSize {
-		return fmt.Errorf("下载不完整：期望 %d 字节，实际 %d 字节", opts.ExpectedSize, done)
+	written := done.Load()
+	if opts.ExpectedSize > 0 && written != opts.ExpectedSize {
+		return fmt.Errorf("下载不完整：期望 %d 字节，实际 %d 字节", opts.ExpectedSize, written)
 	}
 	if opts.OnProgress != nil {
-		opts.OnProgress(done, total)
+		opts.OnProgress(written, total)
 	}
 	return nil
 }
