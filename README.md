@@ -4,6 +4,8 @@
 
 # PanShelve
 
+[![Build & Publish Docker Image](https://github.com/JiageWang/PanShelve/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/JiageWang/PanShelve/actions/workflows/docker-publish.yml)
+
 **把网盘影视自动整理成 Jellyfin / Emby 媒体库。**
 
 搜索与订阅 → 转存 → TMDB 刮削归位 → 生成 `.strm` → 直接播放
@@ -18,13 +20,13 @@
 
 ### Docker Compose（推荐）
 
-使用已发布镜像 `jiage1229/panshelve:1.0.1`，新建 `docker-compose.yml`：
+使用 GitHub Container Registry 自动发布镜像 `ghcr.io/jiagewang/panshelve:latest`，新建 `docker-compose.yml`：
 
 ```yaml
 services:
   panshelve:
     container_name: panshelve
-    image: jiage1229/panshelve:1.0.1
+    image: ghcr.io/jiagewang/panshelve:latest
     restart: unless-stopped
     ports:
       - "8099:8099"
@@ -63,6 +65,16 @@ go build -o panshelve .
 ```
 
 默认使用 `./data` 保存数据库与密钥，监听 `8099`；开发热部署用 `npm run dev`（Vite 5173 代理 `/api`，Go 监听 `.go` 变更自动重启）。若需在 Docker 中从源码构建，在仓库目录执行 `docker compose up -d --build`。
+
+### 自动构建与发布（GitHub Actions）
+
+`.github/workflows/docker-publish.yml` 在代码推送后先执行前端构建与 Go 全量测试，通过后使用 Buildx 构建 `linux/amd64`、`linux/arm64` 多架构镜像并推送到 GHCR：
+
+- 推送到 `main`：更新 `ghcr.io/jiagewang/panshelve:latest` 与 `sha-<短哈希>` 标签。
+- 推送 `v*` 标签（如 `v1.0.2`）：发布 `1.0.2`、`1.0`、`1` 与 `latest`。
+- 也可在 Actions 页面手动触发 `workflow_dispatch`。
+
+首次发布后，请在 GitHub 仓库 **Packages → 对应容器镜像 → Package settings** 中将可见性设为 Public，即可免登录拉取；私有包则需先 `docker login ghcr.io` 使用具备 `read:packages` 权限的 Personal Access Token。
 
 ## 三步接入 Jellyfin / Emby
 

@@ -37,8 +37,7 @@ Thumbs.db
 # 临时截图（README 展示图统一放在 asset/）
 /screenshots/
 
-# CI、文档与 Agent / Skill 工作目录
-/.github/
+# 文档与 Agent / Skill 工作目录
 /docs/
 .workbuddy/
 .superpowers/
